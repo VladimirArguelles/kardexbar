@@ -12,6 +12,7 @@ import 'features/comandas/screens/mesas_abiertas_screen.dart';
 import 'features/comandas/screens/nueva_comanda_screen.dart';
 import 'features/comandas/screens/ver_registro_screen.dart';
 import 'features/consumo_interno/screens/consumo_interno_screen.dart';
+import 'features/dashboard/screens/dashboard_screen.dart';
 import 'features/hielo/screens/control_hielo_screen.dart';
 import 'features/inventario/screens/stock_vivo_screen.dart';
 
@@ -377,6 +378,9 @@ class _MainBarLayoutScreenState extends State<MainBarLayoutScreen> {
       case 4: // CIERRE Y REPORTES
         return const CierreTurnoScreen();
 
+      case 5: // DASHBOARD ANALÍTICO
+        return const DashboardScreen();
+
       default:
         return const NuevaComandaScreen();
     }
@@ -472,6 +476,11 @@ class _MainBarLayoutScreenState extends State<MainBarLayoutScreen> {
           selectedIcon: Icon(Icons.point_of_sale),
           label: Text('Cierre'),
         ),
+        NavigationRailDestination(
+          icon: Icon(Icons.analytics_outlined),
+          selectedIcon: Icon(Icons.analytics),
+          label: Text('Dashboard'),
+        ),
       ],
     );
   }
@@ -507,6 +516,11 @@ class _MainBarLayoutScreenState extends State<MainBarLayoutScreen> {
           icon: Icon(Icons.point_of_sale_outlined),
           selectedIcon: Icon(Icons.point_of_sale, color: AppTheme.background),
           label: 'Cierre',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.analytics_outlined),
+          selectedIcon: Icon(Icons.analytics, color: AppTheme.background),
+          label: 'Dashboard',
         ),
       ],
     );

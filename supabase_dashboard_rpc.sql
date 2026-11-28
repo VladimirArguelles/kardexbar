@@ -209,6 +209,10 @@ BEGIN
                 SELECT DISTINCT COALESCE(NULLIF(TRIM(ad.mesero), ''), 'SIN ASIGNAR') AS m_name
                 FROM public.auditoria_diferencias ad
                 WHERE ad.fecha BETWEEN p_fecha_inicio AND p_fecha_fin
+                  AND (
+                      COALESCE(ad.cant_barra, 0) <> COALESCE(ad.cant_caja, 0)
+                      OR COALESCE(ad.total_diferencia, 0) <> 0
+                  )
             ) sub_m
         ), '[]'::jsonb)
     INTO v_meseros_disponibles;
@@ -226,6 +230,10 @@ BEGIN
         FROM public.auditoria_diferencias ad
         LEFT JOIN public.productos p ON p.id = ad.producto_id
         WHERE ad.fecha BETWEEN p_fecha_inicio AND p_fecha_fin
+          AND (
+              COALESCE(ad.cant_barra, 0) <> COALESCE(ad.cant_caja, 0)
+              OR COALESCE(ad.total_diferencia, 0) <> 0
+          )
           AND (
               v_mesero = 'TODOS'
               OR UPPER(COALESCE(NULLIF(TRIM(ad.mesero), ''), 'SIN ASIGNAR')) = v_mesero

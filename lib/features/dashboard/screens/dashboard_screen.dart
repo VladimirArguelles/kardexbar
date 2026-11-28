@@ -23,6 +23,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   static const List<String> _categorias = [
     'VENTA REAL',
+    'COCTELES Y JUGOS',
     'CONSUMO INTERNO',
     'DESCOLCHE',
     'CORTESIA',

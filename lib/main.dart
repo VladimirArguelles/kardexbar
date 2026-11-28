@@ -477,8 +477,8 @@ class _MainBarLayoutScreenState extends State<MainBarLayoutScreen> {
           label: Text('Cierre'),
         ),
         NavigationRailDestination(
-          icon: Icon(Icons.analytics_outlined),
-          selectedIcon: Icon(Icons.analytics),
+          icon: _DashboardMonitorIcon(),
+          selectedIcon: _DashboardMonitorIcon(color: AppTheme.background),
           label: Text('Dashboard'),
         ),
       ],
@@ -518,11 +518,41 @@ class _MainBarLayoutScreenState extends State<MainBarLayoutScreen> {
           label: 'Cierre',
         ),
         NavigationDestination(
-          icon: Icon(Icons.analytics_outlined),
-          selectedIcon: Icon(Icons.analytics, color: AppTheme.background),
+          icon: _DashboardMonitorIcon(),
+          selectedIcon: _DashboardMonitorIcon(color: AppTheme.background),
           label: 'Dashboard',
         ),
       ],
+    );
+  }
+}
+
+/// Ícono compuesto de monitor con gráfica de líneas ascendentes para el Dashboard.
+class _DashboardMonitorIcon extends StatelessWidget {
+  final Color? color;
+
+  const _DashboardMonitorIcon({this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveColor = color ?? IconTheme.of(context).color;
+    return SizedBox(
+      width: 24,
+      height: 24,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Icon(Icons.desktop_windows_outlined, size: 24, color: effectiveColor),
+          Positioned(
+            top: 4,
+            child: Icon(
+              Icons.trending_up_rounded,
+              size: 13,
+              color: effectiveColor,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -270,6 +270,7 @@ BEGIN
                         ROUND(SUM(total)::numeric, 2) AS total_dinero,
                         COUNT(*)::int AS comandas_count
                     FROM comandas_filtradas
+                    WHERE canal_codigo NOT IN ('T_PELUCHE', 'T_TRABAJADORES')
                     GROUP BY cliente
                     ORDER BY total_dinero DESC, comandas_count DESC
                     LIMIT 5

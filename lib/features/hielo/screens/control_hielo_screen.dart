@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import '../../../core/config/supabase_config.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../inventario/models/insumo_model.dart';
-import '../../inventario/models/kardex_movimiento_model.dart';
 import '../../inventario/services/inventario_service.dart';
+import '../models/registro_hielo_model.dart';
+import '../services/hielo_service.dart';
+import '../widgets/hielo_widgets.dart';
+import 'ver_registro_hielo_screen.dart';
 
-/// Panel dual de control de bolsas de hielo (Sede Principal y Sede Secundaria)
+/// Panel dual de control de bolsas de hielo (Sede Principal y Sede Secundaria).
 class ControlHieloScreen extends StatefulWidget {
   const ControlHieloScreen({super.key});
 
@@ -16,13 +18,19 @@ class ControlHieloScreen extends StatefulWidget {
 }
 
 class _ControlHieloScreenState extends State<ControlHieloScreen> {
-  final _service = InventarioService();
+  final _inventarioService = InventarioService();
+  final _hieloService = HieloService();
 
+  PeriodoHielo _periodoActivo = PeriodoHielo.todo;
+  DateTimeRange? _rangoPersonalizado;
+
+  ResumenRegistroHielo _resumen = const ResumenRegistroHielo.empty();
+  List<RegistroHielo> _historialReciente = [];
   InsumoInventario? _hieloPrincipal;
   InsumoInventario? _hieloSecundaria;
-  List<KardexMovimiento> _movimientosHielo = [];
 
   bool _isLoading = true;
+  String? _errorMensaje;
   String _sedePrincipalId = SupabaseConfig.defaultSedePrincipalId;
   String _sedeSecundariaId = SupabaseConfig.defaultSedeSecundariaId;
 
@@ -33,28 +41,44 @@ class _ControlHieloScreenState extends State<ControlHieloScreen> {
   }
 
   Future<void> _cargarDatosHielo() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorMensaje = null;
+    });
+
     try {
       _sedePrincipalId = await SupabaseConfig.getSedePrincipalId();
       _sedeSecundariaId = await SupabaseConfig.getSedeSecundariaId();
 
-      final stockPrincipal = await _service.getStockSede(_sedePrincipalId);
-      final stockSecundaria = await _service.getStockSede(_sedeSecundariaId);
+      final rango = resolverRangoPeriodoHielo(
+        _periodoActivo,
+        rangoPersonalizado: _rangoPersonalizado,
+      );
 
-      final movs = await _service.getMovimientosKardex(limit: 30);
-      final movsFiltrados = movs.where((m) {
-        final nombre = m.insumoNombre?.toLowerCase() ?? '';
-        final motivo = m.beneficiarioOMotivo?.toLowerCase() ?? '';
-        return nombre.contains('hielo') || motivo.contains('hielo');
-      }).toList();
+      final results = await Future.wait([
+        _inventarioService.getStockSede(_sedePrincipalId),
+        _inventarioService.getStockSede(_sedeSecundariaId),
+        _hieloService.getResumenRegistroHielo(
+          fechaInicio: rango.fechaInicio,
+          fechaFin: rango.fechaFin,
+        ),
+        _hieloService.getRegistrosHielo(
+          fechaInicio: rango.fechaInicio,
+          fechaFin: rango.fechaFin,
+          limit: 15,
+        ),
+      ]);
 
-      if (mounted) {
-        setState(() {
-          _hieloPrincipal = stockPrincipal.firstWhere(
-            (i) =>
-                i.nombre.toLowerCase().contains('hielo') ||
-                i.unidadMedida == 'bolsa_hielo',
-            orElse: () => InsumoInventario(
+      final stockPrincipal = results[0] as List<InsumoInventario>;
+      final stockSecundaria = results[1] as List<InsumoInventario>;
+      final resumen = results[2] as ResumenRegistroHielo;
+      final recientes = results[3] as List<RegistroHielo>;
+
+      if (!mounted) return;
+      setState(() {
+        _hieloPrincipal =
+            encontrarBolsaHieloEnStock(stockPrincipal) ??
+            InsumoInventario(
               id: '',
               sedeId: _sedePrincipalId,
               nombre: 'Bolsa de Hielo',
@@ -62,14 +86,11 @@ class _ControlHieloScreenState extends State<ControlHieloScreen> {
               stockActual: 0,
               stockMinimo: 5,
               costoUnitario: 1.5,
-            ),
-          );
+            );
 
-          _hieloSecundaria = stockSecundaria.firstWhere(
-            (i) =>
-                i.nombre.toLowerCase().contains('hielo') ||
-                i.unidadMedida == 'bolsa_hielo',
-            orElse: () => InsumoInventario(
+        _hieloSecundaria =
+            encontrarBolsaHieloEnStock(stockSecundaria) ??
+            InsumoInventario(
               id: '',
               sedeId: _sedeSecundariaId,
               nombre: 'Bolsa de Hielo',
@@ -77,130 +98,168 @@ class _ControlHieloScreenState extends State<ControlHieloScreen> {
               stockActual: 0,
               stockMinimo: 5,
               costoUnitario: 1.5,
-            ),
-          );
+            );
 
-          _movimientosHielo = movsFiltrados;
-          _isLoading = false;
-        });
-      }
+        _resumen = resumen;
+        _historialReciente = recientes;
+        _isLoading = false;
+      });
     } catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error al cargar datos de hielo: $e'),
-            backgroundColor: AppTheme.errorCoral,
-          ),
-        );
-      }
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMensaje = e.toString();
+      });
     }
   }
 
-  void _mostrarModalOperacionHielo(String tipo) {
-    final cantController = TextEditingController();
-    final motivoController = TextEditingController();
+  Future<void> _seleccionarRangoPersonalizado() async {
+    final rangoActual = resolverRangoPeriodoHielo(
+      _periodoActivo,
+      rangoPersonalizado: _rangoPersonalizado,
+    );
+    final initialStart =
+        rangoActual.fechaInicio ?? _resumen.fechaMin ?? DateTime(2026, 7, 1);
+    final initialEnd =
+        rangoActual.fechaFin ?? _resumen.fechaMax ?? DateTime(2026, 11, 28);
 
-    String titulo;
-    Color colorAccion;
-    if (tipo == 'COMPRA') {
-      titulo = 'Comprar / Ingresar Bolsas de Hielo';
-      colorAccion = AppTheme.successMint;
-      motivoController.text = 'Compra de bolsas de hielo';
-    } else if (tipo == 'MERMA') {
-      titulo = 'Merma por Deshielo / Pérdida';
-      colorAccion = AppTheme.errorCoral;
-      motivoController.text = 'Pérdida por deshielo en cava';
-    } else {
-      titulo = 'Trasladar Hielo a Sede Secundaria';
-      colorAccion = AppTheme.secondaryCyan;
-      motivoController.text = 'Traslado de bolsas de hielo a Sede Secundaria';
-    }
-
-    showDialog(
+    final picked = await showDateRangePicker(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surface,
-        title: Text(
-          titulo,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: cantController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Cantidad de Bolsas *',
-                hintText: 'Ej. 10',
-                prefixIcon: Icon(Icons.ac_unit, color: AppTheme.secondaryCyan),
-              ),
+      firstDate: DateTime(2024, 1, 1),
+      lastDate: DateTime(2030, 12, 31),
+      initialDateRange: DateTimeRange(
+        start: initialStart,
+        end: initialEnd.isBefore(initialStart) ? initialStart : initialEnd,
+      ),
+      builder: (context, child) {
+        return Theme(
+          data: AppTheme.darkTheme.copyWith(
+            colorScheme: AppTheme.darkTheme.colorScheme.copyWith(
+              primary: AppTheme.primaryAmber,
+              onPrimary: AppTheme.background,
+              surface: AppTheme.surface,
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: motivoController,
-              decoration: const InputDecoration(
-                labelText: 'Motivo / Detalle',
-                prefixIcon: Icon(Icons.notes),
-              ),
-            ),
-          ],
+          ),
+          child: child!,
+        );
+      },
+    );
+
+    if (picked != null && mounted) {
+      setState(() {
+        _periodoActivo = PeriodoHielo.rango;
+        _rangoPersonalizado = picked;
+      });
+      await _cargarDatosHielo();
+    }
+  }
+
+  void _cambiarPeriodo(PeriodoHielo nuevo) {
+    setState(() => _periodoActivo = nuevo);
+    _cargarDatosHielo();
+  }
+
+  String get _etiquetaRangoFechas {
+    if (_periodoActivo == PeriodoHielo.todo) {
+      return formatearRangoFechasHielo(_resumen.fechaMin, _resumen.fechaMax);
+    }
+    final rango = resolverRangoPeriodoHielo(
+      _periodoActivo,
+      rangoPersonalizado: _rangoPersonalizado,
+    );
+    return formatearRangoFechasHielo(rango.fechaInicio, rango.fechaFin);
+  }
+
+  Future<void> _abrirRegistroCompleto() async {
+    final huboCambios = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => VerRegistroHieloScreen(
+          periodoInicial: _periodoActivo,
+          rangoInicial: _rangoPersonalizado,
         ),
-        actions: [
-          TextButton(
-            child: const Text('Cancelar'),
-            onPressed: () => Navigator.pop(ctx),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: colorAccion),
-            child: const Text('REGISTRAR'),
-            onPressed: () async {
-              final cant = double.tryParse(cantController.text);
-              if (cant == null || cant <= 0) return;
-
-              Navigator.pop(ctx);
-              setState(() => _isLoading = true);
-
-              try {
-                await _service.registrarMovimientoHielo(
-                  sedeId: _sedePrincipalId,
-                  tipoMovimiento: tipo,
-                  cantidad: cant,
-                  motivo: motivoController.text.trim(),
-                  sedeDestinoId: tipo == 'TRASLADO' ? _sedeSecundariaId : null,
-                );
-
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        'Operación de hielo registrada exitosamente',
-                      ),
-                      backgroundColor: AppTheme.successMint,
-                    ),
-                  );
-                }
-              } catch (e) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Error: $e'),
-                      backgroundColor: AppTheme.errorCoral,
-                    ),
-                  );
-                }
-              } finally {
-                _cargarDatosHielo();
-              }
-            },
-          ),
-        ],
       ),
     );
+
+    if (huboCambios == true && mounted) {
+      await _cargarDatosHielo();
+    }
+  }
+
+  Future<void> _abrirModalComprarHielo() async {
+    final result = await showDialog<CompraHieloResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ComprarHieloDialog(
+        onRegistrarCompra:
+            ({
+              required DateTime fecha,
+              required String sedeCodigo,
+              required double cantidad,
+              double? bolsasCanceladas,
+              String? observaciones,
+            }) {
+              return _hieloService.registrarCompraHielo(
+                fecha: fecha,
+                sedeCodigo: sedeCodigo,
+                cantidad: cantidad,
+                bolsasCanceladas: bolsasCanceladas,
+                observaciones: observaciones,
+              );
+            },
+      ),
+    );
+
+    if (result != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${result.mensaje} • Stock en sede: ${formatearCantidadHielo(result.stockActual)} bolsas',
+          ),
+          backgroundColor: AppTheme.successMint,
+        ),
+      );
+      await _cargarDatosHielo();
+    }
+  }
+
+  Future<void> _abrirModalMovimientoStock(String tipo) async {
+    final registrado = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _MovimientoStockHieloDialog(
+        tipoMovimiento: tipo,
+        sedePrincipalId: _sedePrincipalId,
+        sedeSecundariaId: _sedeSecundariaId,
+        stockPrincipal: _hieloPrincipal?.stockActual ?? 0.0,
+        stockSecundaria: _hieloSecundaria?.stockActual ?? 0.0,
+        onRegistrarMovimiento:
+            ({
+              required String sedeId,
+              required String tipoMovimiento,
+              required double cantidad,
+              required String motivo,
+              String? sedeDestinoId,
+            }) {
+              return _inventarioService.registrarMovimientoHielo(
+                sedeId: sedeId,
+                tipoMovimiento: tipoMovimiento,
+                cantidad: cantidad,
+                motivo: motivo,
+                sedeDestinoId: sedeDestinoId,
+              );
+            },
+      ),
+    );
+
+    if (registrado == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Operación de hielo registrada exitosamente'),
+          backgroundColor: AppTheme.successMint,
+        ),
+      );
+      await _cargarDatosHielo();
+    }
   }
 
   @override
@@ -211,371 +270,637 @@ class _ControlHieloScreenState extends State<ControlHieloScreen> {
         title: const Text('Control de Bolsas de Hielo'),
         actions: [
           IconButton(
+            icon: const Icon(Icons.receipt_long),
+            tooltip: 'Ver Registro de Compras de Hielo',
+            onPressed: _abrirRegistroCompleto,
+          ),
+          IconButton(
             icon: const Icon(Icons.refresh),
+            tooltip: 'Actualizar',
             onPressed: _cargarDatosHielo,
           ),
         ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16.0),
-              children: [
-                // PANEL DUAL DE BOLSAS DE HIELO
-                const Text(
-                  'PANEL DUAL DE INVENTARIO DE HIELO',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: AppTheme.primaryAmber,
-                    letterSpacing: 1.0,
+          : RefreshIndicator(
+              color: AppTheme.primaryAmber,
+              onRefresh: _cargarDatosHielo,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(16),
+                children: [
+                  const Text(
+                    'PANEL DUAL DE CONSUMO E INVENTARIO DE HIELO',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: AppTheme.primaryAmber,
+                      letterSpacing: 1.0,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-
-                Row(
-                  children: [
-                    // Sede Principal
-                    Expanded(
-                      child: _buildTarjetaSedeHielo(
-                        titulo: SupabaseConfig.sedePrincipalNombre,
-                        subtitulo: 'Barra Operativa Principal',
-                        insumo: _hieloPrincipal,
-                        esPrincipal: true,
-                      ),
+                  const SizedBox(height: 10),
+                  HieloPeriodoFilterBar(
+                    periodoActivo: _periodoActivo,
+                    rangoPersonalizado: _rangoPersonalizado,
+                    onPeriodoChanged: _cambiarPeriodo,
+                    onSeleccionarRango: _seleccionarRangoPersonalizado,
+                  ),
+                  const SizedBox(height: 14),
+                  if (_errorMensaje != null) ...[
+                    HieloErrorCard(
+                      mensaje: _errorMensaje!,
+                      onReintentar: _cargarDatosHielo,
                     ),
-                    const SizedBox(width: 12),
-                    // Sede Secundaria
-                    Expanded(
-                      child: _buildTarjetaSedeHielo(
-                        titulo: SupabaseConfig.sedeSecundariaNombre,
-                        subtitulo: 'Depósito / Respaldo',
-                        insumo: _hieloSecundaria,
-                        esPrincipal: false,
-                      ),
-                    ),
+                    const SizedBox(height: 18),
+                  ] else ...[
+                    _buildPanelDualSedes(),
+                    const SizedBox(height: 12),
+                    HieloResumenPeriodoBanner(resumen: _resumen),
+                    const SizedBox(height: 14),
                   ],
-                ),
-                const SizedBox(height: 20),
-
-                // ACCIONES RÁPIDAS EXCLUSIVAS DE HIELO
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16.0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Text(
-                          'ACCIONES RÁPIDAS DE HIELO',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: AppTheme.secondaryCyan,
-                            letterSpacing: 0.8,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        SizedBox(
-                          height: 52,
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: ElevatedButton(
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppTheme.successMint,
-                                    foregroundColor: AppTheme.background,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                      vertical: 6,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                  ),
-                                  onPressed: () =>
-                                      _mostrarModalOperacionHielo('COMPRA'),
-                                  child: const Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(Icons.add_shopping_cart, size: 18),
-                                      SizedBox(width: 4),
-                                      Flexible(
-                                        child: Text(
-                                          'Comprar Hielo',
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 11,
-                                          ),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: ElevatedButton(
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppTheme.secondaryCyan,
-                                    foregroundColor: AppTheme.background,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                      vertical: 6,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                  ),
-                                  onPressed: () =>
-                                      _mostrarModalOperacionHielo('TRASLADO'),
-                                  child: const Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(Icons.swap_horiz, size: 18),
-                                      SizedBox(width: 4),
-                                      Flexible(
-                                        child: Text(
-                                          'Trasladar Hielo',
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 11,
-                                          ),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: ElevatedButton(
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppTheme.errorCoral,
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                      vertical: 6,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                  ),
-                                  onPressed: () =>
-                                      _mostrarModalOperacionHielo('MERMA'),
-                                  child: const Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(Icons.water_drop_outlined, size: 18),
-                                      SizedBox(width: 4),
-                                      Flexible(
-                                        child: Text(
-                                          'Merma / Deshielo',
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 11,
-                                          ),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 24),
-
-                // HISTORIAL DE MOVIMIENTOS DE HIELO
-                const Text(
-                  'HISTORIAL DE MOVIMIENTOS DE HIELO',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                    color: AppTheme.textSecondary,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-                const SizedBox(height: 10),
-
-                if (_movimientosHielo.isEmpty)
-                  const Card(
-                    child: Padding(
-                      padding: EdgeInsets.all(24.0),
-                      child: Center(
-                        child: Text(
-                          'No hay movimientos de hielo registrados',
-                          style: TextStyle(color: AppTheme.textMuted),
-                        ),
-                      ),
-                    ),
-                  )
-                else
-                  ..._movimientosHielo.map((m) {
-                    IconData icon;
-                    Color color;
-                    String prefijo;
-
-                    if (m.tipoMovimiento == 'ENTRADA_COMPRA' ||
-                        m.tipoMovimiento == 'COMPRA') {
-                      icon = Icons.add_circle;
-                      color = AppTheme.successMint;
-                      prefijo = '+';
-                    } else if (m.tipoMovimiento == 'MERMA') {
-                      icon = Icons.water_drop;
-                      color = AppTheme.errorCoral;
-                      prefijo = '-';
-                    } else {
-                      icon = Icons.swap_horiz;
-                      color = AppTheme.secondaryCyan;
-                      prefijo = '⇄ ';
-                    }
-
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: color.withValues(alpha: 0.15),
-                          child: Icon(icon, color: color, size: 20),
-                        ),
-                        title: Text(
-                          m.beneficiarioOMotivo ?? m.tipoMovimiento,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
-                          ),
-                        ),
-                        subtitle: Text(
-                          DateFormat('dd/MM/yyyy HH:mm').format(m.fecha),
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: AppTheme.textMuted,
-                          ),
-                        ),
-                        trailing: Text(
-                          '$prefijo${m.cantidad.toStringAsFixed(0)} bolsas',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            color: color,
-                          ),
-                        ),
-                      ),
-                    );
-                  }),
-              ],
+                  _buildBotonVerRegistroCompleto(),
+                  const SizedBox(height: 16),
+                  _buildAccionesRapidasCard(),
+                  const SizedBox(height: 22),
+                  _buildSeccionHistorialReciente(),
+                ],
+              ),
             ),
     );
   }
 
-  Widget _buildTarjetaSedeHielo({
-    required String titulo,
-    required String subtitulo,
-    required InsumoInventario? insumo,
-    required bool esPrincipal,
-  }) {
-    final stock = insumo?.stockActual ?? 0.0;
-    final minimo = insumo?.stockMinimo ?? 5.0;
+  Widget _buildPanelDualSedes() {
+    final rangoLabel = _etiquetaRangoFechas;
+    final cardPrincipal = HieloSedeResumenCard(
+      titulo: SupabaseConfig.sedePrincipalNombre,
+      subtitulo: 'Barra Operativa Principal',
+      totalConsumido: _resumen.totalSede1,
+      rangoFechasLabel: rangoLabel,
+      stockActualCava: _hieloPrincipal?.stockActual ?? 0.0,
+      esPrincipal: true,
+    );
+    final cardSecundaria = HieloSedeResumenCard(
+      titulo: SupabaseConfig.sedeSecundariaNombre,
+      subtitulo: 'Depósito / Respaldo',
+      totalConsumido: _resumen.totalSede2,
+      rangoFechasLabel: rangoLabel,
+      stockActualCava: _hieloSecundaria?.stockActual ?? 0.0,
+      esPrincipal: false,
+    );
 
-    Color estadoColor;
-    String estadoTexto;
-    if (stock <= 0) {
-      estadoColor = AppTheme.errorCoral;
-      estadoTexto = 'SIN HIELO';
-    } else if (stock <= minimo) {
-      estadoColor = AppTheme.warningAmber;
-      estadoTexto = 'BAJO HIELO';
-    } else {
-      estadoColor = AppTheme.secondaryCyan;
-      estadoTexto = 'ABASTECIDO';
-    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 380) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              cardPrincipal,
+              const SizedBox(height: 12),
+              cardSecundaria,
+            ],
+          );
+        }
 
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: esPrincipal ? AppTheme.primaryAmber : AppTheme.borderLight,
-          width: esPrincipal ? 1.8 : 1.0,
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: cardPrincipal),
+              const SizedBox(width: 12),
+              Expanded(child: cardSecundaria),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBotonVerRegistroCompleto() {
+    return SizedBox(
+      width: double.infinity,
+      child: ElevatedButton.icon(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppTheme.primaryAmber,
+          foregroundColor: AppTheme.background,
+          minimumSize: const Size.fromHeight(50),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        onPressed: _abrirRegistroCompleto,
+        icon: const Icon(Icons.receipt_long, size: 20),
+        label: const Text(
+          'Ver Registro de Compras de Hielo',
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
         ),
       ),
+    );
+  }
+
+  Widget _buildAccionesRapidasCard() {
+    return Card(
+      margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.all(16.0),
+        padding: const EdgeInsets.all(16),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Icon(
-                  Icons.ac_unit,
-                  size: 28,
-                  color: esPrincipal
-                      ? AppTheme.primaryAmber
-                      : AppTheme.secondaryCyan,
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: estadoColor.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                      color: estadoColor.withValues(alpha: 0.4),
-                    ),
-                  ),
-                  child: Text(
-                    estadoTexto,
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: estadoColor,
-                    ),
-                  ),
-                ),
-              ],
+            const Text(
+              'ACCIONES RÁPIDAS DE HIELO',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: AppTheme.secondaryCyan,
+                letterSpacing: 0.8,
+              ),
             ),
             const SizedBox(height: 14),
-            Text(
-              titulo,
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 15,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-            Text(
-              subtitulo,
-              style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              stock.toStringAsFixed(0),
-              style: TextStyle(
-                fontSize: 32,
-                fontWeight: FontWeight.w900,
-                color: estadoColor,
-              ),
-            ),
-            const Text(
-              'Bolsas disponibles',
-              style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final compraBtn = _buildAccionBtn(
+                  label: 'Comprar Hielo',
+                  icon: Icons.add_shopping_cart,
+                  backgroundColor: AppTheme.successMint,
+                  foregroundColor: AppTheme.background,
+                  onPressed: _abrirModalComprarHielo,
+                );
+                final trasladoBtn = _buildAccionBtn(
+                  label: 'Trasladar Hielo',
+                  icon: Icons.swap_horiz,
+                  backgroundColor: AppTheme.secondaryCyan,
+                  foregroundColor: AppTheme.background,
+                  onPressed: () => _abrirModalMovimientoStock('TRASLADO'),
+                );
+                final mermaBtn = _buildAccionBtn(
+                  label: 'Merma / Deshielo',
+                  icon: Icons.water_drop_outlined,
+                  backgroundColor: AppTheme.errorCoral,
+                  foregroundColor: Colors.white,
+                  onPressed: () => _abrirModalMovimientoStock('MERMA'),
+                );
+
+                if (constraints.maxWidth < 460) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      compraBtn,
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(child: trasladoBtn),
+                          const SizedBox(width: 8),
+                          Expanded(child: mermaBtn),
+                        ],
+                      ),
+                    ],
+                  );
+                }
+
+                return Row(
+                  children: [
+                    Expanded(child: compraBtn),
+                    const SizedBox(width: 8),
+                    Expanded(child: trasladoBtn),
+                    const SizedBox(width: 8),
+                    Expanded(child: mermaBtn),
+                  ],
+                );
+              },
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildAccionBtn({
+    required String label,
+    required IconData icon,
+    required Color backgroundColor,
+    required Color foregroundColor,
+    required VoidCallback onPressed,
+  }) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 50),
+      child: ElevatedButton(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: backgroundColor,
+          foregroundColor: foregroundColor,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+        onPressed: onPressed,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 18),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSeccionHistorialReciente() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Text(
+              'HISTORIAL RECIENTE DE HIELO',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: AppTheme.textSecondary,
+                letterSpacing: 0.8,
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _abrirRegistroCompleto,
+              icon: const Icon(Icons.open_in_new, size: 16),
+              label: const Text('Ver registro completo'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (_errorMensaje != null)
+          const SizedBox.shrink()
+        else if (_historialReciente.isEmpty)
+          HieloEmptyCard(
+            mensaje: 'No hay registros de hielo en el período seleccionado.',
+            actionLabel: _periodoActivo != PeriodoHielo.todo
+                ? 'Ver todo el historial'
+                : null,
+            onAction: _periodoActivo != PeriodoHielo.todo
+                ? () => _cambiarPeriodo(PeriodoHielo.todo)
+                : null,
+          )
+        else ...[
+          ..._historialReciente.map(
+            (registro) => RegistroHieloCard(registro: registro),
+          ),
+          const SizedBox(height: 6),
+          OutlinedButton.icon(
+            onPressed: _abrirRegistroCompleto,
+            icon: const Icon(Icons.list_alt),
+            label: const Text('Abrir Registro Completo de Compras de Hielo'),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+typedef _RegistrarMovimientoStockCallback =
+    Future<Map<String, dynamic>> Function({
+      required String sedeId,
+      required String tipoMovimiento,
+      required double cantidad,
+      required String motivo,
+      String? sedeDestinoId,
+    });
+
+class _MovimientoStockHieloDialog extends StatefulWidget {
+  final String tipoMovimiento; // 'TRASLADO' o 'MERMA'
+  final String sedePrincipalId;
+  final String sedeSecundariaId;
+  final double stockPrincipal;
+  final double stockSecundaria;
+  final _RegistrarMovimientoStockCallback onRegistrarMovimiento;
+
+  const _MovimientoStockHieloDialog({
+    required this.tipoMovimiento,
+    required this.sedePrincipalId,
+    required this.sedeSecundariaId,
+    required this.stockPrincipal,
+    required this.stockSecundaria,
+    required this.onRegistrarMovimiento,
+  });
+
+  @override
+  State<_MovimientoStockHieloDialog> createState() =>
+      _MovimientoStockHieloDialogState();
+}
+
+class _MovimientoStockHieloDialogState
+    extends State<_MovimientoStockHieloDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _cantidadController = TextEditingController();
+  late final TextEditingController _motivoController;
+
+  bool _desdePrincipal = true;
+  bool _isSaving = false;
+  String? _errorMensaje;
+
+  bool get _esTraslado => widget.tipoMovimiento == 'TRASLADO';
+
+  @override
+  void initState() {
+    super.initState();
+    _motivoController = TextEditingController(
+      text: _esTraslado
+          ? 'Traslado de bolsas de hielo a Sede Secundaria'
+          : 'Pérdida por deshielo en cava',
+    );
+  }
+
+  @override
+  void dispose() {
+    _cantidadController.dispose();
+    _motivoController.dispose();
+    super.dispose();
+  }
+
+  double get _stockDisponibleOrigen =>
+      _desdePrincipal ? widget.stockPrincipal : widget.stockSecundaria;
+
+  String get _sedeOrigenId =>
+      _desdePrincipal ? widget.sedePrincipalId : widget.sedeSecundariaId;
+
+  String get _sedeDestinoId =>
+      _desdePrincipal ? widget.sedeSecundariaId : widget.sedePrincipalId;
+
+  Future<void> _confirmar() async {
+    if (_isSaving) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final cantidad = double.parse(
+      _cantidadController.text.trim().replaceAll(',', '.'),
+    );
+    final motivo = _motivoController.text.trim();
+
+    setState(() {
+      _isSaving = true;
+      _errorMensaje = null;
+    });
+
+    try {
+      await widget.onRegistrarMovimiento(
+        sedeId: _sedeOrigenId,
+        tipoMovimiento: widget.tipoMovimiento,
+        cantidad: cantidad,
+        motivo: motivo,
+        sedeDestinoId: _esTraslado ? _sedeDestinoId : null,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSaving = false;
+        _errorMensaje = e.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final titulo = _esTraslado
+        ? 'Trasladar Bolsas de Hielo'
+        : 'Merma por Deshielo / Pérdida';
+    final accentColor = _esTraslado
+        ? AppTheme.secondaryCyan
+        : AppTheme.errorCoral;
+
+    return PopScope(
+      canPop: !_isSaving,
+      child: AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: Row(
+          children: [
+            Icon(
+              _esTraslado ? Icons.swap_horiz : Icons.water_drop_outlined,
+              color: accentColor,
+              size: 22,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                titulo,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: SizedBox(
+            width: 390,
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    _esTraslado ? 'Dirección del traslado' : 'Sede afectada',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: Text(
+                          _esTraslado
+                              ? 'Principal → Secundaria'
+                              : SupabaseConfig.sedePrincipalNombre,
+                        ),
+                        selected: _desdePrincipal,
+                        selectedColor: accentColor,
+                        backgroundColor: AppTheme.surfaceVariant,
+                        labelStyle: TextStyle(
+                          color: _desdePrincipal
+                              ? (_esTraslado
+                                    ? AppTheme.background
+                                    : Colors.white)
+                              : AppTheme.textPrimary,
+                          fontWeight: _desdePrincipal
+                              ? FontWeight.bold
+                              : FontWeight.w500,
+                          fontSize: 12,
+                        ),
+                        onSelected: _isSaving
+                            ? null
+                            : (selected) {
+                                if (selected) {
+                                  setState(() {
+                                    _desdePrincipal = true;
+                                    if (_esTraslado) {
+                                      _motivoController.text = 'Traslado de bolsas de hielo a Sede Secundaria';
+                                    }
+                                  });
+                                }
+                              },
+                      ),
+                      ChoiceChip(
+                        label: Text(
+                          _esTraslado
+                              ? 'Secundaria → Principal'
+                              : SupabaseConfig.sedeSecundariaNombre,
+                        ),
+                        selected: !_desdePrincipal,
+                        selectedColor: accentColor,
+                        backgroundColor: AppTheme.surfaceVariant,
+                        labelStyle: TextStyle(
+                          color: !_desdePrincipal
+                              ? (_esTraslado
+                                    ? AppTheme.background
+                                    : Colors.white)
+                              : AppTheme.textPrimary,
+                          fontWeight: !_desdePrincipal
+                              ? FontWeight.bold
+                              : FontWeight.w500,
+                          fontSize: 12,
+                        ),
+                        onSelected: _isSaving
+                            ? null
+                            : (selected) {
+                                if (selected) {
+                                  setState(() {
+                                    _desdePrincipal = false;
+                                    if (_esTraslado) {
+                                      _motivoController.text = 'Traslado de bolsas de hielo a Sede Principal';
+                                    }
+                                  });
+                                }
+                              },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceVariant,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppTheme.borderLight),
+                    ),
+                    child: Text(
+                      'Stock disponible en origen: ${formatearCantidadHielo(_stockDisponibleOrigen)} bolsas',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _cantidadController,
+                    enabled: !_isSaving,
+                    autofocus: true,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'Cantidad de Bolsas *',
+                      hintText: 'Ej. 5',
+                      prefixIcon: Icon(
+                        Icons.ac_unit,
+                        color: AppTheme.secondaryCyan,
+                      ),
+                    ),
+                    validator: (val) {
+                      final parsed = double.tryParse(
+                        (val ?? '').trim().replaceAll(',', '.'),
+                      );
+                      if (parsed == null || parsed <= 0) {
+                        return 'Ingrese una cantidad válida mayor a 0';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _motivoController,
+                    enabled: !_isSaving,
+                    decoration: const InputDecoration(
+                      labelText: 'Motivo / Detalle',
+                      prefixIcon: Icon(Icons.notes),
+                    ),
+                  ),
+                  if (_errorMensaje != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.errorCoral.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: AppTheme.errorCoral.withValues(alpha: 0.5),
+                        ),
+                      ),
+                      child: Text(
+                        _errorMensaje!,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.errorCoral,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _isSaving
+                ? null
+                : () => Navigator.of(context).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: accentColor,
+              foregroundColor: _esTraslado ? AppTheme.background : Colors.white,
+            ),
+            onPressed: _isSaving ? null : _confirmar,
+            child: _isSaving
+                ? SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: _esTraslado ? AppTheme.background : Colors.white,
+                    ),
+                  )
+                : const Text('REGISTRAR'),
+          ),
+        ],
       ),
     );
   }

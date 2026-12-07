@@ -149,6 +149,61 @@ class CompraHieloResult {
   }
 }
 
+/// Respuesta tipada devuelta por la RPC `editar_registro_hielo`.
+class EdicionRegistroHieloResult {
+  final bool success;
+  final String mensaje;
+  final String registroId;
+  final DateTime? fecha;
+  final int ordenRegistro;
+  final double hieloSede1;
+  final double hieloSede2;
+  final double totalDia;
+  final double? bolsasCanceladas;
+  final String? observaciones;
+  final bool stockAjustado;
+  final double? stockSede1;
+  final double? stockSede2;
+
+  const EdicionRegistroHieloResult({
+    required this.success,
+    required this.mensaje,
+    required this.registroId,
+    required this.fecha,
+    required this.ordenRegistro,
+    required this.hieloSede1,
+    required this.hieloSede2,
+    required this.totalDia,
+    required this.bolsasCanceladas,
+    required this.observaciones,
+    required this.stockAjustado,
+    required this.stockSede1,
+    required this.stockSede2,
+  });
+
+  factory EdicionRegistroHieloResult.fromJson(Map<String, dynamic> json) {
+    final sede1 = _toDouble(json['hielo_sede_1']);
+    final sede2 = _toDouble(json['hielo_sede_2']);
+    final total = _toNullableDouble(json['total_dia']) ?? (sede1 + sede2);
+
+    return EdicionRegistroHieloResult(
+      success: json['success'] == true,
+      mensaje: (json['mensaje'] ?? '').toString(),
+      registroId: (json['registro_id'] ?? '').toString(),
+      fecha: _parseDateOnly(json['fecha']),
+      ordenRegistro: _toInt(json['orden_registro'], defaultValue: 1),
+      hieloSede1: sede1,
+      hieloSede2: sede2,
+      totalDia: total,
+      bolsasCanceladas: _toNullableDouble(json['bolsas_canceladas']),
+      observaciones: _toNullableString(json['observaciones']),
+      stockAjustado: json['stock_ajustado'] == true,
+      stockSede1: _toNullableDouble(json['stock_sede_1']),
+      stockSede2: _toNullableDouble(json['stock_sede_2']),
+    );
+  }
+}
+
 /// Formatea cantidades de bolsas omitiendo decimales innecesarios en enteros.
 String formatearCantidadHielo(double valor) {
   if ((valor - valor.roundToDouble()).abs() < 0.001) {

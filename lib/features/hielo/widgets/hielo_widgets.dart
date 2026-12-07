@@ -398,11 +398,62 @@ class HieloResumenPeriodoBanner extends StatelessWidget {
   }
 }
 
+/// Construye un mensaje informativo para el `SnackBar` tras editar un registro de hielo.
+String formatearMensajeEdicionHielo(EdicionRegistroHieloResult result) {
+  final totalStr = formatearCantidadHielo(result.totalDia);
+  final base = result.mensaje.isNotEmpty
+      ? result.mensaje
+      : 'Registro de hielo actualizado';
+
+  if (!result.stockAjustado) {
+    return '$base • Nuevo total: $totalStr bolsas (sin ajuste de stock en cava)';
+  }
+
+  final partesStock = <String>[
+    if (result.stockSede1 != null)
+      '${SupabaseConfig.sedePrincipalNombre}: ${formatearCantidadHielo(result.stockSede1!)}',
+    if (result.stockSede2 != null)
+      '${SupabaseConfig.sedeSecundariaNombre}: ${formatearCantidadHielo(result.stockSede2!)}',
+  ];
+  final detalleStock = partesStock.isNotEmpty
+      ? 'Stock en cava ajustado (${partesStock.join(' · ')})'
+      : 'Stock en cava ajustado';
+
+  return '$base • Nuevo total: $totalStr bolsas • $detalleStock';
+}
+
+/// Botón reutilizable de edición para registros diarios de hielo.
+class HieloEditarRegistroIconButton extends StatelessWidget {
+  final VoidCallback onPressed;
+
+  const HieloEditarRegistroIconButton({super.key, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      onPressed: onPressed,
+      tooltip: 'Editar cantidad',
+      icon: const Icon(
+        Icons.edit_outlined,
+        size: 20,
+        color: AppTheme.primaryAmber,
+      ),
+      style: IconButton.styleFrom(
+        backgroundColor: AppTheme.primaryAmber.withValues(alpha: 0.12),
+        side: BorderSide(color: AppTheme.primaryAmber.withValues(alpha: 0.30)),
+        minimumSize: const Size(40, 40),
+        padding: const EdgeInsets.all(8),
+      ),
+    );
+  }
+}
+
 /// Tarjeta detallada para mostrar un registro individual de `registro_hielo`.
 class RegistroHieloCard extends StatelessWidget {
   final RegistroHielo registro;
+  final VoidCallback? onEditar;
 
-  const RegistroHieloCard({super.key, required this.registro});
+  const RegistroHieloCard({super.key, required this.registro, this.onEditar});
 
   @override
   Widget build(BuildContext context) {
@@ -418,56 +469,73 @@ class RegistroHieloCard extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.surfaceVariant,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppTheme.borderLight),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      const Icon(
-                        Icons.calendar_today,
-                        size: 14,
-                        color: AppTheme.primaryAmber,
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceVariant,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: AppTheme.borderLight),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.calendar_today,
+                              size: 14,
+                              color: AppTheme.primaryAmber,
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                fechaStr,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppTheme.textPrimary,
+                                ),
+                              ),
+                            ),
+                            if (registro.ordenRegistro > 1) ...[
+                              const SizedBox(width: 6),
+                              Text(
+                                '#${registro.ordenRegistro}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppTheme.secondaryCyan,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
-                      const SizedBox(width: 6),
                       Text(
-                        fechaStr,
+                        'Total: ${formatearCantidadHielo(registro.totalDia)} bolsas',
                         style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: AppTheme.textPrimary,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w900,
+                          color: AppTheme.primaryAmber,
                         ),
                       ),
-                      if (registro.ordenRegistro > 1) ...[
-                        const SizedBox(width: 6),
-                        Text(
-                          '#${registro.ordenRegistro}',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: AppTheme.secondaryCyan,
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ),
-                const Spacer(),
-                Text(
-                  'Total: ${formatearCantidadHielo(registro.totalDia)} bolsas',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w900,
-                    color: AppTheme.primaryAmber,
-                  ),
-                ),
+                if (onEditar != null) ...[
+                  const SizedBox(width: 4),
+                  HieloEditarRegistroIconButton(onPressed: onEditar!),
+                ],
               ],
             ),
             const SizedBox(height: 10),
@@ -1095,6 +1163,415 @@ class _ComprarHieloDialogState extends State<ComprarHieloDialog> {
                 setState(() => _sedeCodigo = codigo);
               }
             },
+    );
+  }
+}
+
+/// Callback para editar un registro diario desde [EditarRegistroHieloDialog].
+typedef EditarRegistroHieloCallback =
+    Future<EdicionRegistroHieloResult> Function({
+      required String registroId,
+      required double hieloSede1,
+      required double hieloSede2,
+      double? bolsasCanceladas,
+      String? observaciones,
+    });
+
+/// Modal de edición de cantidades y observaciones de un registro diario de hielo.
+class EditarRegistroHieloDialog extends StatefulWidget {
+  final RegistroHielo registro;
+  final EditarRegistroHieloCallback onEditarRegistro;
+
+  const EditarRegistroHieloDialog({
+    super.key,
+    required this.registro,
+    required this.onEditarRegistro,
+  });
+
+  @override
+  State<EditarRegistroHieloDialog> createState() =>
+      _EditarRegistroHieloDialogState();
+}
+
+class _EditarRegistroHieloDialogState extends State<EditarRegistroHieloDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _sede1Controller;
+  late final TextEditingController _sede2Controller;
+  late final TextEditingController _canceladasController;
+  late final TextEditingController _observacionesController;
+
+  bool _isSaving = false;
+  String? _errorMensaje;
+
+  @override
+  void initState() {
+    super.initState();
+    _sede1Controller = TextEditingController(
+      text: formatearCantidadHielo(widget.registro.hieloSede1),
+    );
+    _sede2Controller = TextEditingController(
+      text: formatearCantidadHielo(widget.registro.hieloSede2),
+    );
+    _canceladasController = TextEditingController(
+      text: widget.registro.bolsasCanceladas != null
+          ? formatearCantidadHielo(widget.registro.bolsasCanceladas!)
+          : '',
+    );
+    _observacionesController = TextEditingController(
+      text: widget.registro.observaciones ?? '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _sede1Controller.dispose();
+    _sede2Controller.dispose();
+    _canceladasController.dispose();
+    _observacionesController.dispose();
+    super.dispose();
+  }
+
+  double? _parseDecimalNoNegativo(String? raw) {
+    final trimmed = (raw ?? '').trim();
+    if (trimmed.isEmpty) return null;
+    final parsed = double.tryParse(trimmed.replaceAll(',', '.'));
+    if (parsed == null || !parsed.isFinite || parsed < 0) return null;
+    return double.parse(parsed.toStringAsFixed(2));
+  }
+
+  double get _totalDiaPreview {
+    final s1 = _parseDecimalNoNegativo(_sede1Controller.text) ?? 0.0;
+    final s2 = _parseDecimalNoNegativo(_sede2Controller.text) ?? 0.0;
+    return double.parse((s1 + s2).toStringAsFixed(2));
+  }
+
+  void _onCantidadChanged() {
+    setState(() {
+      if (_errorMensaje != null) {
+        _errorMensaje = null;
+      }
+    });
+  }
+
+  Future<void> _guardar() async {
+    if (_isSaving) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final hieloSede1 = _parseDecimalNoNegativo(_sede1Controller.text)!;
+    final hieloSede2 = _parseDecimalNoNegativo(_sede2Controller.text)!;
+
+    if (hieloSede1 + hieloSede2 <= 0) {
+      setState(() {
+        _errorMensaje =
+            'El total del día debe ser mayor a 0 bolsas entre ambas sedes.';
+      });
+      return;
+    }
+
+    final rawCanceladas = _canceladasController.text.trim();
+    final bolsasCanceladas = rawCanceladas.isEmpty
+        ? null
+        : _parseDecimalNoNegativo(rawCanceladas);
+    final obs = _observacionesController.text.trim();
+
+    setState(() {
+      _isSaving = true;
+      _errorMensaje = null;
+    });
+
+    try {
+      final result = await widget.onEditarRegistro(
+        registroId: widget.registro.id,
+        hieloSede1: hieloSede1,
+        hieloSede2: hieloSede2,
+        bolsasCanceladas: bolsasCanceladas,
+        observaciones: obs.isEmpty ? null : obs,
+      );
+
+      if (!mounted) return;
+      Navigator.of(context).pop(result);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSaving = false;
+        _errorMensaje = e.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fechaStr = DateFormat('dd/MM/yyyy').format(widget.registro.fecha);
+    final totalPreview = _totalDiaPreview;
+    final totalValido = totalPreview > 0;
+
+    return PopScope(
+      canPop: !_isSaving,
+      child: AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Row(
+          children: [
+            Icon(Icons.edit_outlined, color: AppTheme.primaryAmber, size: 22),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Editar Registro de Hielo',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: SizedBox(
+            width: 400,
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceVariant,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppTheme.borderLight),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.calendar_today,
+                          size: 16,
+                          color: AppTheme.primaryAmber,
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'Fecha:',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                fechaStr,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppTheme.textPrimary,
+                                ),
+                              ),
+                              if (widget.registro.ordenRegistro > 1)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.secondaryCyan.withValues(
+                                      alpha: 0.16,
+                                    ),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    '#${widget.registro.ordenRegistro}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppTheme.secondaryCyan,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  _buildCampoSede(
+                    controller: _sede1Controller,
+                    label: '${SupabaseConfig.sedePrincipalNombre} (bolsas) *',
+                    hint: 'Ej. 7',
+                    icon: Icons.storefront,
+                    iconColor: AppTheme.secondaryCyan,
+                    autofocus: true,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildCampoSede(
+                    controller: _sede2Controller,
+                    label: '${SupabaseConfig.sedeSecundariaNombre} (bolsas) *',
+                    hint: 'Ej. 2',
+                    icon: Icons.warehouse_outlined,
+                    iconColor: AppTheme.primaryAmber,
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color:
+                          (totalValido
+                                  ? AppTheme.primaryAmber
+                                  : AppTheme.errorCoral)
+                              .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color:
+                            (totalValido
+                                    ? AppTheme.primaryAmber
+                                    : AppTheme.errorCoral)
+                                .withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.ac_unit,
+                          size: 18,
+                          color: totalValido
+                              ? AppTheme.primaryAmber
+                              : AppTheme.errorCoral,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Total del día: ${formatearCantidadHielo(totalPreview)} bolsas',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              color: totalValido
+                                  ? AppTheme.primaryAmber
+                                  : AppTheme.errorCoral,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _canceladasController,
+                    enabled: !_isSaving,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'Bolsas canceladas en corte (opcional)',
+                      hintText: 'Dejar vacío si no aplica corte',
+                      prefixIcon: Icon(
+                        Icons.receipt_long,
+                        color: AppTheme.primaryAmber,
+                      ),
+                    ),
+                    validator: (val) {
+                      final trimmed = (val ?? '').trim();
+                      if (trimmed.isEmpty) return null;
+                      if (_parseDecimalNoNegativo(trimmed) == null) {
+                        return 'Debe ser un número mayor o igual a 0';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _observacionesController,
+                    enabled: !_isSaving,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Observaciones (opcional)',
+                      hintText: 'Ej. Ajuste por conteo físico',
+                      prefixIcon: Icon(Icons.notes),
+                    ),
+                  ),
+                  if (_errorMensaje != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.errorCoral.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: AppTheme.errorCoral.withValues(alpha: 0.5),
+                        ),
+                      ),
+                      child: Text(
+                        _errorMensaje!,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.errorCoral,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primaryAmber,
+              foregroundColor: AppTheme.background,
+            ),
+            onPressed: _isSaving ? null : _guardar,
+            child: _isSaving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: AppTheme.background,
+                    ),
+                  )
+                : const Text('GUARDAR CAMBIOS'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCampoSede({
+    required TextEditingController controller,
+    required String label,
+    required String hint,
+    required IconData icon,
+    required Color iconColor,
+    bool autofocus = false,
+  }) {
+    return TextFormField(
+      controller: controller,
+      enabled: !_isSaving,
+      autofocus: autofocus,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      onChanged: (_) => _onCantidadChanged(),
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        prefixIcon: Icon(icon, color: iconColor),
+      ),
+      validator: (val) {
+        if (_parseDecimalNoNegativo(val) == null) {
+          return 'Ingrese una cantidad válida mayor o igual a 0';
+        }
+        return null;
+      },
     );
   }
 }

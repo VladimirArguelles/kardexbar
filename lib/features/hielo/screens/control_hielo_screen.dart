@@ -222,6 +222,33 @@ class _ControlHieloScreenState extends State<ControlHieloScreen> {
     }
   }
 
+  Future<void> _abrirModalEditarRegistro(RegistroHielo registro) async {
+    final result = await showDialog<EdicionRegistroHieloResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => EditarRegistroHieloDialog(
+        registro: registro,
+        onEditarRegistro: _hieloService.editarRegistroHielo,
+      ),
+    );
+
+    if (result != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatearMensajeEdicionHielo(result),
+            style: const TextStyle(
+              color: AppTheme.background,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          backgroundColor: AppTheme.successMint,
+        ),
+      );
+      await _cargarDatosHielo();
+    }
+  }
+
   Future<void> _abrirModalMovimientoStock(String tipo) async {
     final registrado = await showDialog<bool>(
       context: context,
@@ -558,7 +585,10 @@ class _ControlHieloScreenState extends State<ControlHieloScreen> {
           )
         else ...[
           ..._historialReciente.map(
-            (registro) => RegistroHieloCard(registro: registro),
+            (registro) => RegistroHieloCard(
+              registro: registro,
+              onEditar: () => _abrirModalEditarRegistro(registro),
+            ),
           ),
           const SizedBox(height: 6),
           OutlinedButton.icon(

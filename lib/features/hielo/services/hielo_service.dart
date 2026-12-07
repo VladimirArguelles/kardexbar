@@ -31,15 +31,8 @@ class HieloService {
       params: params,
     );
 
-    if (result is Map<String, dynamic>) {
-      return ResumenRegistroHielo.fromJson(result);
-    }
-    if (result is Map) {
-      return ResumenRegistroHielo.fromJson(Map<String, dynamic>.from(result));
-    }
-
-    throw StateError(
-      'Respuesta inesperada de get_resumen_registro_hielo: ${result.runtimeType}',
+    return ResumenRegistroHielo.fromJson(
+      _parseRpcMap(result, 'get_resumen_registro_hielo'),
     );
   }
 
@@ -127,17 +120,7 @@ class HieloService {
     };
 
     final result = await _client.rpc('registrar_compra_hielo', params: params);
-
-    final Map<String, dynamic> mapResult;
-    if (result is Map<String, dynamic>) {
-      mapResult = result;
-    } else if (result is Map) {
-      mapResult = Map<String, dynamic>.from(result);
-    } else {
-      throw StateError(
-        'Respuesta inesperada de registrar_compra_hielo: ${result.runtimeType}',
-      );
-    }
+    final mapResult = _parseRpcMap(result, 'registrar_compra_hielo');
 
     final parsed = CompraHieloResult.fromJson(mapResult);
     if (!parsed.success) {
@@ -148,5 +131,95 @@ class HieloService {
       );
     }
     return parsed;
+  }
+
+  /// Edita un registro diario de hielo de forma atómica mediante `editar_registro_hielo`.
+  Future<EdicionRegistroHieloResult> editarRegistroHielo({
+    required String registroId,
+    required double hieloSede1,
+    required double hieloSede2,
+    double? bolsasCanceladas,
+    String? observaciones,
+  }) async {
+    final idLimpio = registroId.trim();
+    if (idLimpio.isEmpty) {
+      throw ArgumentError.value(
+        registroId,
+        'registroId',
+        'El identificador del registro es obligatorio',
+      );
+    }
+    if (!hieloSede1.isFinite || hieloSede1 < 0) {
+      throw ArgumentError.value(
+        hieloSede1,
+        'hieloSede1',
+        'La cantidad de hielo en Sede Principal no puede ser negativa',
+      );
+    }
+    if (!hieloSede2.isFinite || hieloSede2 < 0) {
+      throw ArgumentError.value(
+        hieloSede2,
+        'hieloSede2',
+        'La cantidad de hielo en Sede Secundaria no puede ser negativa',
+      );
+    }
+
+    final sede1Redondeada = _redondear2Decimales(hieloSede1);
+    final sede2Redondeada = _redondear2Decimales(hieloSede2);
+    if (sede1Redondeada + sede2Redondeada <= 0) {
+      throw ArgumentError(
+        'El total de bolsas de hielo del registro debe ser mayor a 0',
+      );
+    }
+
+    double? canceladasRedondeadas;
+    if (bolsasCanceladas != null) {
+      if (!bolsasCanceladas.isFinite || bolsasCanceladas < 0) {
+        throw ArgumentError.value(
+          bolsasCanceladas,
+          'bolsasCanceladas',
+          'Las bolsas canceladas no pueden ser negativas',
+        );
+      }
+      canceladasRedondeadas = _redondear2Decimales(bolsasCanceladas);
+    }
+
+    final obsLimpia = observaciones?.trim();
+    final params = <String, Object?>{
+      'p_registro_id': idLimpio,
+      'p_hielo_sede_1': sede1Redondeada,
+      'p_hielo_sede_2': sede2Redondeada,
+      'p_bolsas_canceladas': canceladasRedondeadas,
+      'p_observaciones': (obsLimpia == null || obsLimpia.isEmpty)
+          ? null
+          : obsLimpia,
+    };
+
+    final result = await _client.rpc('editar_registro_hielo', params: params);
+    final mapResult = _parseRpcMap(result, 'editar_registro_hielo');
+
+    final parsed = EdicionRegistroHieloResult.fromJson(mapResult);
+    if (!parsed.success) {
+      throw StateError(
+        parsed.mensaje.isNotEmpty
+            ? parsed.mensaje
+            : 'No se pudo actualizar el registro de hielo',
+      );
+    }
+    return parsed;
+  }
+
+  Map<String, dynamic> _parseRpcMap(Object? result, String rpcName) {
+    if (result is Map<String, dynamic>) {
+      return result;
+    }
+    if (result is Map) {
+      return Map<String, dynamic>.from(result);
+    }
+    throw StateError('Respuesta inesperada de $rpcName: ${result.runtimeType}');
+  }
+
+  double _redondear2Decimales(double valor) {
+    return double.parse(valor.toStringAsFixed(2));
   }
 }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kardexbar/core/theme/app_theme.dart';
 import 'package:kardexbar/features/hielo/models/registro_hielo_model.dart';
+import 'package:kardexbar/features/hielo/services/hielo_service.dart';
 import 'package:kardexbar/features/hielo/widgets/hielo_widgets.dart';
 import 'package:kardexbar/features/inventario/models/insumo_model.dart';
 
@@ -168,6 +169,174 @@ void main() {
       expect(result.bolsasCanceladas, isNull);
       expect(result.stockActual, 22.0);
     });
+  });
+
+  group('EdicionRegistroHieloResult.fromJson', () {
+    test(
+      'parsea respuesta completa de editar_registro_hielo con ajuste de stock',
+      () {
+        final result = EdicionRegistroHieloResult.fromJson(<String, dynamic>{
+          'success': true,
+          'mensaje': 'Registro de hielo actualizado exitosamente',
+          'registro_id': 'uuid-edit-1',
+          'fecha': '2026-12-01',
+          'orden_registro': 2,
+          'hielo_sede_1': 8,
+          'hielo_sede_2': 4.5,
+          'total_dia': 12.5,
+          'bolsas_canceladas': 20,
+          'observaciones': 'Ajuste por conteo físico',
+          'stock_ajustado': true,
+          'stock_sede_1': 18.0,
+          'stock_sede_2': 9.5,
+        });
+
+        expect(result.success, isTrue);
+        expect(result.mensaje, 'Registro de hielo actualizado exitosamente');
+        expect(result.registroId, 'uuid-edit-1');
+        expect(result.fecha, DateTime(2026, 12, 1));
+        expect(result.ordenRegistro, 2);
+        expect(result.hieloSede1, 8.0);
+        expect(result.hieloSede2, 4.5);
+        expect(result.totalDia, 12.5);
+        expect(result.bolsasCanceladas, 20.0);
+        expect(result.observaciones, 'Ajuste por conteo físico');
+        expect(result.stockAjustado, isTrue);
+        expect(result.stockSede1, 18.0);
+        expect(result.stockSede2, 9.5);
+      },
+    );
+
+    test('parsea strings numéricos y stocks nulos en registro histórico sin kardex', () {
+      final result = EdicionRegistroHieloResult.fromJson(<String, dynamic>{
+        'success': true,
+        'mensaje': 'Registro de hielo actualizado exitosamente',
+        'registro_id': 'uuid-hist-1',
+        'fecha': '2026-07-15',
+        'orden_registro': '3',
+        'hielo_sede_1': '6.00',
+        'hielo_sede_2': '2,5',
+        'bolsas_canceladas': '15.00',
+        'observaciones': '  Corrección histórica  ',
+        'stock_ajustado': false,
+        'stock_sede_1': null,
+        'stock_sede_2': '',
+      });
+
+      expect(result.success, isTrue);
+      expect(result.fecha, DateTime(2026, 7, 15));
+      expect(result.ordenRegistro, 3);
+      expect(result.hieloSede1, 6.0);
+      expect(result.hieloSede2, 2.5);
+      expect(result.totalDia, 8.5);
+      expect(result.bolsasCanceladas, 15.0);
+      expect(result.observaciones, 'Corrección histórica');
+      expect(result.stockAjustado, isFalse);
+      expect(result.stockSede1, isNull);
+      expect(result.stockSede2, isNull);
+    });
+
+    test('maneja mapa vacío y campos nulos con valores seguros', () {
+      final result = EdicionRegistroHieloResult.fromJson(<String, dynamic>{
+        'success': null,
+        'mensaje': null,
+        'registro_id': null,
+        'fecha': '',
+        'orden_registro': null,
+        'hielo_sede_1': null,
+        'hielo_sede_2': '',
+        'total_dia': '  ',
+        'bolsas_canceladas': '',
+        'observaciones': '   ',
+        'stock_ajustado': null,
+        'stock_sede_1': null,
+        'stock_sede_2': null,
+      });
+
+      expect(result.success, isFalse);
+      expect(result.mensaje, '');
+      expect(result.registroId, '');
+      expect(result.fecha, isNull);
+      expect(result.ordenRegistro, 1);
+      expect(result.hieloSede1, 0.0);
+      expect(result.hieloSede2, 0.0);
+      expect(result.totalDia, 0.0);
+      expect(result.bolsasCanceladas, isNull);
+      expect(result.observaciones, isNull);
+      expect(result.stockAjustado, isFalse);
+      expect(result.stockSede1, isNull);
+      expect(result.stockSede2, isNull);
+    });
+  });
+
+  group('HieloService.editarRegistroHielo validaciones', () {
+    final service = HieloService();
+
+    test('rechaza registroId vacío o solo espacios', () async {
+      await expectLater(
+        service.editarRegistroHielo(
+          registroId: '   ',
+          hieloSede1: 5,
+          hieloSede2: 0,
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test(
+      'rechaza cantidades negativas, suma cero o valores no finitos',
+      () async {
+        await expectLater(
+          service.editarRegistroHielo(
+            registroId: 'reg-1',
+            hieloSede1: -1,
+            hieloSede2: 5,
+          ),
+          throwsArgumentError,
+        );
+        await expectLater(
+          service.editarRegistroHielo(
+            registroId: 'reg-1',
+            hieloSede1: 5,
+            hieloSede2: -0.5,
+          ),
+          throwsArgumentError,
+        );
+        await expectLater(
+          service.editarRegistroHielo(
+            registroId: 'reg-1',
+            hieloSede1: 0,
+            hieloSede2: 0,
+          ),
+          throwsArgumentError,
+        );
+        await expectLater(
+          service.editarRegistroHielo(
+            registroId: 'reg-1',
+            hieloSede1: 0.004,
+            hieloSede2: 0,
+          ),
+          throwsArgumentError,
+        );
+        await expectLater(
+          service.editarRegistroHielo(
+            registroId: 'reg-1',
+            hieloSede1: double.nan,
+            hieloSede2: 2,
+          ),
+          throwsArgumentError,
+        );
+        await expectLater(
+          service.editarRegistroHielo(
+            registroId: 'reg-1',
+            hieloSede1: 2,
+            hieloSede2: 1,
+            bolsasCanceladas: -2,
+          ),
+          throwsArgumentError,
+        );
+      },
+    );
   });
 
   group('Helpers de dominio de Hielo', () {
@@ -495,5 +664,416 @@ void main() {
         await tester.pumpAndSettle();
       },
     );
+
+    testWidgets('RegistroHieloCard sin onEditar no muestra botón de lápiz', (
+      WidgetTester tester,
+    ) async {
+      final registro = RegistroHielo(
+        id: 'reg-sin-edit',
+        fecha: DateTime(2026, 11, 28),
+        ordenRegistro: 1,
+        hieloSede1: 7,
+        hieloSede2: 2,
+        totalDia: 9,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: Scaffold(body: RegistroHieloCard(registro: registro)),
+        ),
+      );
+
+      expect(find.byIcon(Icons.edit_outlined), findsNothing);
+      expect(find.byTooltip('Editar cantidad'), findsNothing);
+    });
+
+    testWidgets(
+      'RegistroHieloCard con onEditar muestra lápiz, dispara callback y no desborda en 320px',
+      (WidgetTester tester) async {
+        var editTaps = 0;
+        final registro = RegistroHielo(
+          id: 'reg-con-edit',
+          fecha: DateTime(2026, 11, 28),
+          ordenRegistro: 2,
+          hieloSede1: 12.5,
+          hieloSede2: 4,
+          bolsasCanceladas: 15,
+          observaciones: 'Registro múltiple en pantalla angosta',
+          totalDia: 16.5,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: Scaffold(
+              body: SizedBox(
+                width: 320,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: RegistroHieloCard(
+                    registro: registro,
+                    onEditar: () => editTaps++,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
+        expect(find.byTooltip('Editar cantidad'), findsOneWidget);
+        expect(find.text('28/11/2026'), findsOneWidget);
+        expect(find.text('#2'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Editar cantidad'));
+        await tester.pump();
+
+        expect(editTaps, 1);
+      },
+    );
+
+    testWidgets(
+      'EditarRegistroHieloDialog prellena valores y actualiza total dinámico con punto o coma',
+      (WidgetTester tester) async {
+        final registro = RegistroHielo(
+          id: 'reg-edit-1',
+          fecha: DateTime(2026, 12, 1),
+          ordenRegistro: 2,
+          hieloSede1: 7,
+          hieloSede2: 2.5,
+          bolsasCanceladas: 10,
+          observaciones: 'Compra inicial',
+          totalDia: 9.5,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: Scaffold(
+              body: EditarRegistroHieloDialog(
+                registro: registro,
+                onEditarRegistro:
+                    ({
+                      required String registroId,
+                      required double hieloSede1,
+                      required double hieloSede2,
+                      double? bolsasCanceladas,
+                      String? observaciones,
+                    }) async {
+                      throw UnimplementedError();
+                    },
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('Editar Registro de Hielo'), findsOneWidget);
+        expect(find.text('01/12/2026'), findsOneWidget);
+        expect(find.text('#2'), findsOneWidget);
+        expect(find.text('Total del día: 9.5 bolsas'), findsOneWidget);
+
+        final fields = find.byType(TextFormField);
+        expect(
+          tester.widget<TextFormField>(fields.at(0)).controller?.text,
+          '7',
+        );
+        expect(
+          tester.widget<TextFormField>(fields.at(1)).controller?.text,
+          '2.5',
+        );
+        expect(
+          tester.widget<TextFormField>(fields.at(2)).controller?.text,
+          '10',
+        );
+        expect(
+          tester.widget<TextFormField>(fields.at(3)).controller?.text,
+          'Compra inicial',
+        );
+
+        await tester.enterText(fields.at(0), '10,5');
+        await tester.pump();
+        expect(find.text('Total del día: 13 bolsas'), findsOneWidget);
+
+        await tester.enterText(fields.at(1), '3,25');
+        await tester.pump();
+        expect(find.text('Total del día: 13.75 bolsas'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'EditarRegistroHieloDialog valida total mayor a 0 y cantidades no negativas antes de enviar',
+      (WidgetTester tester) async {
+        var llamadas = 0;
+        final registro = RegistroHielo(
+          id: 'reg-edit-val',
+          fecha: DateTime(2026, 12, 2),
+          ordenRegistro: 1,
+          hieloSede1: 5,
+          hieloSede2: 3,
+          totalDia: 8,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: Scaffold(
+              body: EditarRegistroHieloDialog(
+                registro: registro,
+                onEditarRegistro:
+                    ({
+                      required String registroId,
+                      required double hieloSede1,
+                      required double hieloSede2,
+                      double? bolsasCanceladas,
+                      String? observaciones,
+                    }) async {
+                      llamadas++;
+                      throw UnimplementedError();
+                    },
+              ),
+            ),
+          ),
+        );
+
+        final fields = find.byType(TextFormField);
+        await tester.enterText(fields.at(0), '0');
+        await tester.enterText(fields.at(1), '0');
+        await tester.pump();
+
+        expect(find.text('Total del día: 0 bolsas'), findsOneWidget);
+
+        await tester.tap(find.text('GUARDAR CAMBIOS'));
+        await tester.pump();
+
+        expect(llamadas, 0);
+        expect(
+          find.text(
+            'El total del día debe ser mayor a 0 bolsas entre ambas sedes.',
+          ),
+          findsOneWidget,
+        );
+
+        await tester.enterText(fields.at(0), '-2');
+        await tester.pump();
+        await tester.tap(find.text('GUARDAR CAMBIOS'));
+        await tester.pump();
+
+        expect(llamadas, 0);
+        expect(
+          find.text('Ingrese una cantidad válida mayor o igual a 0'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'EditarRegistroHieloDialog bloquea doble envío mientras guarda y retorna resultado al cerrar',
+      (WidgetTester tester) async {
+        final completer = Completer<EdicionRegistroHieloResult>();
+        var llamadas = 0;
+        String? idEnviado;
+        double? sede1Enviada;
+        double? sede2Enviada;
+        double? canceladasEnviadas;
+        String? obsEnviadas;
+        EdicionRegistroHieloResult? dialogResult;
+
+        final registro = RegistroHielo(
+          id: 'reg-edit-lock',
+          fecha: DateTime(2026, 12, 3),
+          ordenRegistro: 1,
+          hieloSede1: 6,
+          hieloSede2: 2,
+          bolsasCanceladas: 12,
+          observaciones: 'Original',
+          totalDia: 8,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () async {
+                    dialogResult = await showDialog<EdicionRegistroHieloResult>(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (_) => EditarRegistroHieloDialog(
+                        registro: registro,
+                        onEditarRegistro:
+                            ({
+                              required String registroId,
+                              required double hieloSede1,
+                              required double hieloSede2,
+                              double? bolsasCanceladas,
+                              String? observaciones,
+                            }) {
+                              llamadas++;
+                              idEnviado = registroId;
+                              sede1Enviada = hieloSede1;
+                              sede2Enviada = hieloSede2;
+                              canceladasEnviadas = bolsasCanceladas;
+                              obsEnviadas = observaciones;
+                              return completer.future;
+                            },
+                      ),
+                    );
+                  },
+                  child: const Text('Abrir'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Abrir'));
+        await tester.pumpAndSettle();
+
+        final fields = find.byType(TextFormField);
+        await tester.enterText(fields.at(0), '9,5');
+        await tester.enterText(fields.at(1), '1');
+        await tester.enterText(fields.at(2), '14');
+        await tester.enterText(fields.at(3), '  Ajuste físico  ');
+        await tester.pump();
+
+        await tester.tap(find.text('GUARDAR CAMBIOS'));
+        await tester.pump();
+
+        expect(llamadas, 1);
+        expect(idEnviado, 'reg-edit-lock');
+        expect(sede1Enviada, 9.5);
+        expect(sede2Enviada, 1.0);
+        expect(canceladasEnviadas, 14.0);
+        expect(obsEnviadas, 'Ajuste físico');
+        expect(find.text('GUARDAR CAMBIOS'), findsNothing);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+        final cancelarBtn = tester.widget<TextButton>(
+          find.widgetWithText(TextButton, 'Cancelar'),
+        );
+        expect(cancelarBtn.onPressed, isNull);
+
+        final guardarBtn = tester.widget<ElevatedButton>(
+          find.byType(ElevatedButton).last,
+        );
+        expect(guardarBtn.onPressed, isNull);
+
+        completer.complete(
+          EdicionRegistroHieloResult(
+            success: true,
+            mensaje: 'Registro de hielo actualizado exitosamente',
+            registroId: 'reg-edit-lock',
+            fecha: DateTime(2026, 12, 3),
+            ordenRegistro: 1,
+            hieloSede1: 9.5,
+            hieloSede2: 1.0,
+            totalDia: 10.5,
+            bolsasCanceladas: 14.0,
+            observaciones: 'Ajuste físico',
+            stockAjustado: true,
+            stockSede1: 15.5,
+            stockSede2: 4.0,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(dialogResult, isNotNull);
+        expect(dialogResult!.totalDia, 10.5);
+        expect(find.byType(EditarRegistroHieloDialog), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'EditarRegistroHieloDialog muestra error visible ante excepción del servidor y permite reintentar',
+      (WidgetTester tester) async {
+        final registro = RegistroHielo(
+          id: 'reg-edit-err',
+          fecha: DateTime(2026, 12, 4),
+          ordenRegistro: 1,
+          hieloSede1: 10,
+          hieloSede2: 2,
+          totalDia: 12,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: Scaffold(
+              body: EditarRegistroHieloDialog(
+                registro: registro,
+                onEditarRegistro:
+                    ({
+                      required String registroId,
+                      required double hieloSede1,
+                      required double hieloSede2,
+                      double? bolsasCanceladas,
+                      String? observaciones,
+                    }) async {
+                      throw StateError(
+                        'Stock insuficiente de Bolsa de Hielo en SEDE_1',
+                      );
+                    },
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('GUARDAR CAMBIOS'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('GUARDAR CAMBIOS'), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(
+          find.textContaining('Stock insuficiente de Bolsa de Hielo en SEDE_1'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    test('formatearMensajeEdicionHielo incluye nuevo total y estado de stock en cava', () {
+      final conAjuste = EdicionRegistroHieloResult(
+        success: true,
+        mensaje: 'Registro de hielo actualizado exitosamente',
+        registroId: 'r1',
+        fecha: DateTime(2026, 12, 5),
+        ordenRegistro: 1,
+        hieloSede1: 8,
+        hieloSede2: 3,
+        totalDia: 11,
+        bolsasCanceladas: null,
+        observaciones: null,
+        stockAjustado: true,
+        stockSede1: 14,
+        stockSede2: 5,
+      );
+      final sinAjuste = EdicionRegistroHieloResult(
+        success: true,
+        mensaje: 'Registro de hielo actualizado exitosamente',
+        registroId: 'r2',
+        fecha: DateTime(2026, 7, 15),
+        ordenRegistro: 1,
+        hieloSede1: 6,
+        hieloSede2: 2,
+        totalDia: 8,
+        bolsasCanceladas: null,
+        observaciones: null,
+        stockAjustado: false,
+        stockSede1: null,
+        stockSede2: null,
+      );
+
+      final msgConAjuste = formatearMensajeEdicionHielo(conAjuste);
+      expect(msgConAjuste, contains('11 bolsas'));
+      expect(msgConAjuste, contains('Stock en cava ajustado'));
+      expect(msgConAjuste, contains('Sede Principal: 14'));
+      expect(msgConAjuste, contains('Sede Secundaria: 5'));
+
+      final msgSinAjuste = formatearMensajeEdicionHielo(sinAjuste);
+      expect(msgSinAjuste, contains('8 bolsas'));
+      expect(msgSinAjuste, contains('sin ajuste de stock en cava'));
+    });
   });
 }

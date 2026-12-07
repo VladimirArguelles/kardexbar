@@ -209,6 +209,36 @@ class HieloService {
     return parsed;
   }
 
+  /// Elimina un registro diario de hielo de forma atómica mediante `eliminar_registro_hielo`.
+  Future<EliminacionRegistroHieloResult> eliminarRegistroHielo({
+    required String registroId,
+  }) async {
+    final idLimpio = registroId.trim();
+    if (idLimpio.isEmpty) {
+      throw ArgumentError.value(
+        registroId,
+        'registroId',
+        'El identificador del registro es obligatorio',
+      );
+    }
+
+    final result = await _client.rpc(
+      'eliminar_registro_hielo',
+      params: <String, Object?>{'p_registro_id': idLimpio},
+    );
+    final mapResult = _parseRpcMap(result, 'eliminar_registro_hielo');
+
+    final parsed = EliminacionRegistroHieloResult.fromJson(mapResult);
+    if (!parsed.success) {
+      throw StateError(
+        parsed.mensaje.isNotEmpty
+            ? parsed.mensaje
+            : 'No se pudo eliminar el registro de hielo',
+      );
+    }
+    return parsed;
+  }
+
   Map<String, dynamic> _parseRpcMap(Object? result, String rpcName) {
     if (result is Map<String, dynamic>) {
       return result;

@@ -339,6 +339,104 @@ void main() {
     );
   });
 
+  group('EliminacionRegistroHieloResult.fromJson', () {
+    test('parsea respuesta completa de eliminar_registro_hielo con ajuste de stock', () {
+      final result = EliminacionRegistroHieloResult.fromJson(<String, dynamic>{
+        'success': true,
+        'mensaje': 'Registro de hielo eliminado exitosamente',
+        'registro_id': 'uuid-del-1',
+        'fecha': '2026-12-03',
+        'orden_registro': 2,
+        'hielo_sede_1': 6,
+        'hielo_sede_2': 4,
+        'total_dia': 10,
+        'stock_ajustado': true,
+        'stock_sede_1': 12.0,
+        'stock_sede_2': 5.5,
+      });
+
+      expect(result.success, isTrue);
+      expect(result.mensaje, 'Registro de hielo eliminado exitosamente');
+      expect(result.registroId, 'uuid-del-1');
+      expect(result.fecha, DateTime(2026, 12, 3));
+      expect(result.ordenRegistro, 2);
+      expect(result.hieloSede1, 6.0);
+      expect(result.hieloSede2, 4.0);
+      expect(result.totalDia, 10.0);
+      expect(result.stockAjustado, isTrue);
+      expect(result.stockSede1, 12.0);
+      expect(result.stockSede2, 5.5);
+    });
+
+    test('parsea strings numéricos y stocks nulos en registro histórico sin kardex', () {
+      final result = EliminacionRegistroHieloResult.fromJson(<String, dynamic>{
+        'success': true,
+        'mensaje': 'Registro de hielo eliminado exitosamente',
+        'registro_id': 'uuid-hist-del-1',
+        'fecha': '2026-08-10',
+        'orden_registro': '1',
+        'hielo_sede_1': '7.50',
+        'hielo_sede_2': '2,5',
+        'stock_ajustado': false,
+        'stock_sede_1': null,
+        'stock_sede_2': '',
+      });
+
+      expect(result.success, isTrue);
+      expect(result.fecha, DateTime(2026, 8, 10));
+      expect(result.ordenRegistro, 1);
+      expect(result.hieloSede1, 7.5);
+      expect(result.hieloSede2, 2.5);
+      expect(result.totalDia, 10.0);
+      expect(result.stockAjustado, isFalse);
+      expect(result.stockSede1, isNull);
+      expect(result.stockSede2, isNull);
+    });
+
+    test('maneja mapa vacío y campos nulos con valores seguros', () {
+      final result = EliminacionRegistroHieloResult.fromJson(<String, dynamic>{
+        'success': null,
+        'mensaje': null,
+        'registro_id': null,
+        'fecha': '',
+        'orden_registro': null,
+        'hielo_sede_1': null,
+        'hielo_sede_2': '',
+        'total_dia': '  ',
+        'stock_ajustado': null,
+        'stock_sede_1': null,
+        'stock_sede_2': null,
+      });
+
+      expect(result.success, isFalse);
+      expect(result.mensaje, '');
+      expect(result.registroId, '');
+      expect(result.fecha, isNull);
+      expect(result.ordenRegistro, 1);
+      expect(result.hieloSede1, 0.0);
+      expect(result.hieloSede2, 0.0);
+      expect(result.totalDia, 0.0);
+      expect(result.stockAjustado, isFalse);
+      expect(result.stockSede1, isNull);
+      expect(result.stockSede2, isNull);
+    });
+  });
+
+  group('HieloService.eliminarRegistroHielo validaciones', () {
+    final service = HieloService();
+
+    test('rechaza registroId vacío o solo espacios', () async {
+      await expectLater(
+        service.eliminarRegistroHielo(registroId: ''),
+        throwsArgumentError,
+      );
+      await expectLater(
+        service.eliminarRegistroHielo(registroId: '   '),
+        throwsArgumentError,
+      );
+    });
+  });
+
   group('Helpers de dominio de Hielo', () {
     test('encontrarBolsaHieloEnStock ignora HIELO en gramos (7000) y elige Bolsa de Hielo', () {
       final insumos = [
@@ -665,28 +763,80 @@ void main() {
       },
     );
 
-    testWidgets('RegistroHieloCard sin onEditar no muestra botón de lápiz', (
-      WidgetTester tester,
-    ) async {
-      final registro = RegistroHielo(
-        id: 'reg-sin-edit',
-        fecha: DateTime(2026, 11, 28),
-        ordenRegistro: 1,
-        hieloSede1: 7,
-        hieloSede2: 2,
-        totalDia: 9,
-      );
+    testWidgets(
+      'RegistroHieloCard sin onEditar ni onEliminar no muestra botones de acción',
+      (WidgetTester tester) async {
+        final registro = RegistroHielo(
+          id: 'reg-sin-edit',
+          fecha: DateTime(2026, 11, 28),
+          ordenRegistro: 1,
+          hieloSede1: 7,
+          hieloSede2: 2,
+          totalDia: 9,
+        );
 
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: Scaffold(body: RegistroHieloCard(registro: registro)),
-        ),
-      );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: Scaffold(body: RegistroHieloCard(registro: registro)),
+          ),
+        );
 
-      expect(find.byIcon(Icons.edit_outlined), findsNothing);
-      expect(find.byTooltip('Editar cantidad'), findsNothing);
-    });
+        expect(find.byIcon(Icons.edit_outlined), findsNothing);
+        expect(find.byTooltip('Editar cantidad'), findsNothing);
+        expect(find.byIcon(Icons.delete_outline), findsNothing);
+        expect(find.byTooltip('Eliminar registro'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'RegistroHieloCard con onEditar y onEliminar muestra ambos botones, dispara callback al eliminar y no desborda en 320px',
+      (WidgetTester tester) async {
+        var editTaps = 0;
+        var deleteTaps = 0;
+        final registro = RegistroHielo(
+          id: 'reg-edit-del',
+          fecha: DateTime(2026, 11, 28),
+          ordenRegistro: 2,
+          hieloSede1: 12.5,
+          hieloSede2: 4,
+          bolsasCanceladas: 15,
+          observaciones: 'Registro múltiple en pantalla angosta',
+          totalDia: 16.5,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: Scaffold(
+              body: SizedBox(
+                width: 320,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: RegistroHieloCard(
+                    registro: registro,
+                    onEditar: () => editTaps++,
+                    onEliminar: () => deleteTaps++,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(tester.takeException(), isNull);
+        expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
+        expect(find.byTooltip('Editar cantidad'), findsOneWidget);
+        expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+        expect(find.byTooltip('Eliminar registro'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Eliminar registro'));
+        await tester.pump();
+
+        expect(deleteTaps, 1);
+        expect(editTaps, 0);
+      },
+    );
 
     testWidgets(
       'RegistroHieloCard con onEditar muestra lápiz, dispara callback y no desborda en 320px',
@@ -878,7 +1028,7 @@ void main() {
         double? sede2Enviada;
         double? canceladasEnviadas;
         String? obsEnviadas;
-        EdicionRegistroHieloResult? dialogResult;
+        AccionRegistroHieloDialogResult? dialogResult;
 
         final registro = RegistroHielo(
           id: 'reg-edit-lock',
@@ -898,29 +1048,30 @@ void main() {
               builder: (context) => Scaffold(
                 body: ElevatedButton(
                   onPressed: () async {
-                    dialogResult = await showDialog<EdicionRegistroHieloResult>(
-                      context: context,
-                      barrierDismissible: false,
-                      builder: (_) => EditarRegistroHieloDialog(
-                        registro: registro,
-                        onEditarRegistro:
-                            ({
-                              required String registroId,
-                              required double hieloSede1,
-                              required double hieloSede2,
-                              double? bolsasCanceladas,
-                              String? observaciones,
-                            }) {
-                              llamadas++;
-                              idEnviado = registroId;
-                              sede1Enviada = hieloSede1;
-                              sede2Enviada = hieloSede2;
-                              canceladasEnviadas = bolsasCanceladas;
-                              obsEnviadas = observaciones;
-                              return completer.future;
-                            },
-                      ),
-                    );
+                    dialogResult =
+                        await showDialog<AccionRegistroHieloDialogResult>(
+                          context: context,
+                          barrierDismissible: false,
+                          builder: (_) => EditarRegistroHieloDialog(
+                            registro: registro,
+                            onEditarRegistro:
+                                ({
+                                  required String registroId,
+                                  required double hieloSede1,
+                                  required double hieloSede2,
+                                  double? bolsasCanceladas,
+                                  String? observaciones,
+                                }) {
+                                  llamadas++;
+                                  idEnviado = registroId;
+                                  sede1Enviada = hieloSede1;
+                                  sede2Enviada = hieloSede2;
+                                  canceladasEnviadas = bolsasCanceladas;
+                                  obsEnviadas = observaciones;
+                                  return completer.future;
+                                },
+                          ),
+                        );
                   },
                   child: const Text('Abrir'),
                 ),
@@ -980,8 +1131,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(dialogResult, isNotNull);
-        expect(dialogResult!.totalDia, 10.5);
+        expect(dialogResult, isA<RegistroHieloDialogEditado>());
+        final editado = dialogResult! as RegistroHieloDialogEditado;
+        expect(editado.edicion.totalDia, 10.5);
         expect(find.byType(EditarRegistroHieloDialog), findsNothing);
       },
     );
@@ -1073,6 +1225,367 @@ void main() {
 
       final msgSinAjuste = formatearMensajeEdicionHielo(sinAjuste);
       expect(msgSinAjuste, contains('8 bolsas'));
+      expect(msgSinAjuste, contains('sin ajuste de stock en cava'));
+    });
+
+    testWidgets(
+      'EditarRegistroHieloDialog oculta papelera sin callback y con callback pide confirmación antes de eliminar',
+      (WidgetTester tester) async {
+        final registro = RegistroHielo(
+          id: 'reg-del-cancel',
+          fecha: DateTime(2026, 12, 6),
+          ordenRegistro: 2,
+          hieloSede1: 5,
+          hieloSede2: 3,
+          totalDia: 8,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: Scaffold(
+              body: EditarRegistroHieloDialog(
+                registro: registro,
+                onEditarRegistro:
+                    ({
+                      required String registroId,
+                      required double hieloSede1,
+                      required double hieloSede2,
+                      double? bolsasCanceladas,
+                      String? observaciones,
+                    }) async {
+                      throw UnimplementedError();
+                    },
+              ),
+            ),
+          ),
+        );
+
+        expect(find.byIcon(Icons.delete_outline), findsNothing);
+
+        var llamadasEliminar = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: Scaffold(
+              body: EditarRegistroHieloDialog(
+                registro: registro,
+                onEditarRegistro:
+                    ({
+                      required String registroId,
+                      required double hieloSede1,
+                      required double hieloSede2,
+                      double? bolsasCanceladas,
+                      String? observaciones,
+                    }) async {
+                      throw UnimplementedError();
+                    },
+                onEliminarRegistro: ({required String registroId}) async {
+                  llamadasEliminar++;
+                  throw UnimplementedError();
+                },
+              ),
+            ),
+          ),
+        );
+
+        expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+        await tester.tap(find.byTooltip('Eliminar registro'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('¿Eliminar registro de hielo?'), findsOneWidget);
+        expect(find.text('Fecha: 06/12/2026 (#2)'), findsOneWidget);
+        expect(find.text('Total: 8 bolsas'), findsOneWidget);
+
+        await tester.tap(find.widgetWithText(TextButton, 'Cancelar').last);
+        await tester.pumpAndSettle();
+
+        expect(llamadasEliminar, 0);
+        expect(find.text('¿Eliminar registro de hielo?'), findsNothing);
+        expect(find.byType(EditarRegistroHieloDialog), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'EditarRegistroHieloDialog al confirmar eliminación bloquea doble envío y retorna RegistroHieloDialogEliminado',
+      (WidgetTester tester) async {
+        final completer = Completer<EliminacionRegistroHieloResult>();
+        var llamadasEliminar = 0;
+        String? idEliminado;
+        AccionRegistroHieloDialogResult? dialogResult;
+
+        final registro = RegistroHielo(
+          id: 'reg-del-lock',
+          fecha: DateTime(2026, 12, 6),
+          ordenRegistro: 1,
+          hieloSede1: 6,
+          hieloSede2: 4,
+          totalDia: 10,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () async {
+                    dialogResult =
+                        await showDialog<AccionRegistroHieloDialogResult>(
+                          context: context,
+                          barrierDismissible: false,
+                          builder: (_) => EditarRegistroHieloDialog(
+                            registro: registro,
+                            onEditarRegistro:
+                                ({
+                                  required String registroId,
+                                  required double hieloSede1,
+                                  required double hieloSede2,
+                                  double? bolsasCanceladas,
+                                  String? observaciones,
+                                }) async {
+                                  throw UnimplementedError();
+                                },
+                            onEliminarRegistro: ({required String registroId}) {
+                              llamadasEliminar++;
+                              idEliminado = registroId;
+                              return completer.future;
+                            },
+                          ),
+                        );
+                  },
+                  child: const Text('Abrir'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Abrir'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Eliminar registro'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Eliminar'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+
+        expect(llamadasEliminar, 1);
+        expect(idEliminado, 'reg-del-lock');
+        expect(find.text('GUARDAR CAMBIOS'), findsNothing);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+        final trashBtn = tester.widget<IconButton>(
+          find.widgetWithIcon(IconButton, Icons.delete_outline),
+        );
+        expect(trashBtn.onPressed, isNull);
+
+        final cancelarBtn = tester.widget<TextButton>(
+          find.widgetWithText(TextButton, 'Cancelar'),
+        );
+        expect(cancelarBtn.onPressed, isNull);
+
+        completer.complete(
+          EliminacionRegistroHieloResult(
+            success: true,
+            mensaje: 'Registro de hielo eliminado exitosamente',
+            registroId: 'reg-del-lock',
+            fecha: DateTime(2026, 12, 6),
+            ordenRegistro: 1,
+            hieloSede1: 6,
+            hieloSede2: 4,
+            totalDia: 10,
+            stockAjustado: true,
+            stockSede1: 12,
+            stockSede2: 5,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(dialogResult, isA<RegistroHieloDialogEliminado>());
+        final eliminado = dialogResult! as RegistroHieloDialogEliminado;
+        expect(eliminado.eliminacion.registroId, 'reg-del-lock');
+        expect(eliminado.eliminacion.totalDia, 10.0);
+        expect(find.byType(EditarRegistroHieloDialog), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'EditarRegistroHieloDialog muestra error visible ante excepción al eliminar',
+      (WidgetTester tester) async {
+        final registro = RegistroHielo(
+          id: 'reg-del-err',
+          fecha: DateTime(2026, 12, 6),
+          ordenRegistro: 1,
+          hieloSede1: 8,
+          hieloSede2: 2,
+          totalDia: 10,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: Scaffold(
+              body: EditarRegistroHieloDialog(
+                registro: registro,
+                onEditarRegistro:
+                    ({
+                      required String registroId,
+                      required double hieloSede1,
+                      required double hieloSede2,
+                      double? bolsasCanceladas,
+                      String? observaciones,
+                    }) async {
+                      throw UnimplementedError();
+                    },
+                onEliminarRegistro: ({required String registroId}) async {
+                  throw StateError(
+                    'Stock insuficiente en SEDE_1 para revertir la eliminación',
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.byTooltip('Eliminar registro'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Eliminar'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(EditarRegistroHieloDialog), findsOneWidget);
+        expect(find.text('GUARDAR CAMBIOS'), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(
+          find.textContaining(
+            'Stock insuficiente en SEDE_1 para revertir la eliminación',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'confirmarYEliminarRegistroHielo ejecuta flujo de éxito y error con SnackBar',
+      (WidgetTester tester) async {
+        final registro = RegistroHielo(
+          id: 'reg-direct-del',
+          fecha: DateTime(2026, 12, 7),
+          ordenRegistro: 1,
+          hieloSede1: 4,
+          hieloSede2: 2,
+          totalDia: 6,
+        );
+        bool? resultadoExito;
+        bool? resultadoError;
+        var shouldFail = false;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () async {
+                    final ok = await confirmarYEliminarRegistroHielo(
+                      context: context,
+                      registro: registro,
+                      onEliminarRegistro: ({required String registroId}) async {
+                        if (shouldFail) {
+                          throw StateError('Fallo al revertir inventario');
+                        }
+                        return EliminacionRegistroHieloResult(
+                          success: true,
+                          mensaje: 'Registro de hielo eliminado exitosamente',
+                          registroId: registroId,
+                          fecha: registro.fecha,
+                          ordenRegistro: 1,
+                          hieloSede1: 4,
+                          hieloSede2: 2,
+                          totalDia: 6,
+                          stockAjustado: false,
+                          stockSede1: null,
+                          stockSede2: null,
+                        );
+                      },
+                    );
+                    if (shouldFail) {
+                      resultadoError = ok;
+                    } else {
+                      resultadoExito = ok;
+                    }
+                  },
+                  child: const Text('Eliminar'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Eliminar'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Eliminar').last);
+        await tester.pumpAndSettle();
+
+        expect(resultadoExito, isTrue);
+        expect(
+          find.textContaining('Total eliminado: 6 bolsas'),
+          findsOneWidget,
+        );
+
+        shouldFail = true;
+        await tester.tap(find.text('Eliminar'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Eliminar').last);
+        await tester.pumpAndSettle();
+
+        expect(resultadoError, isFalse);
+        expect(
+          find.textContaining('Fallo al revertir inventario'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    test('formatearMensajeEliminacionHielo incluye total eliminado y estado del stock en cava', () {
+      final conAjuste = EliminacionRegistroHieloResult(
+        success: true,
+        mensaje: 'Registro de hielo eliminado exitosamente',
+        registroId: 'r-del-1',
+        fecha: DateTime(2026, 12, 6),
+        ordenRegistro: 1,
+        hieloSede1: 6,
+        hieloSede2: 4,
+        totalDia: 10,
+        stockAjustado: true,
+        stockSede1: 8,
+        stockSede2: 3,
+      );
+      final sinAjuste = EliminacionRegistroHieloResult(
+        success: true,
+        mensaje: 'Registro de hielo eliminado exitosamente',
+        registroId: 'r-del-2',
+        fecha: DateTime(2026, 7, 15),
+        ordenRegistro: 1,
+        hieloSede1: 5,
+        hieloSede2: 2,
+        totalDia: 7,
+        stockAjustado: false,
+        stockSede1: null,
+        stockSede2: null,
+      );
+
+      final msgConAjuste = formatearMensajeEliminacionHielo(conAjuste);
+      expect(msgConAjuste, contains('Total eliminado: 10 bolsas'));
+      expect(msgConAjuste, contains('Stock en cava revertido'));
+      expect(msgConAjuste, contains('Sede Principal: 8'));
+      expect(msgConAjuste, contains('Sede Secundaria: 3'));
+
+      final msgSinAjuste = formatearMensajeEliminacionHielo(sinAjuste);
+      expect(msgSinAjuste, contains('Total eliminado: 7 bolsas'));
       expect(msgSinAjuste, contains('sin ajuste de stock en cava'));
     });
   });

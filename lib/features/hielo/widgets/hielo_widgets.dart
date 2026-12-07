@@ -398,28 +398,113 @@ class HieloResumenPeriodoBanner extends StatelessWidget {
   }
 }
 
-/// Construye un mensaje informativo para el `SnackBar` tras editar un registro de hielo.
-String formatearMensajeEdicionHielo(EdicionRegistroHieloResult result) {
-  final totalStr = formatearCantidadHielo(result.totalDia);
-  final base = result.mensaje.isNotEmpty
-      ? result.mensaje
-      : 'Registro de hielo actualizado';
+String _formatearMensajeResultadoStockHielo({
+  required String mensajeBase,
+  required String fallbackMensaje,
+  required String etiquetaTotal,
+  required double totalDia,
+  required bool stockAjustado,
+  required double? stockSede1,
+  required double? stockSede2,
+  required String detalleAjuste,
+}) {
+  final totalStr = formatearCantidadHielo(totalDia);
+  final base = mensajeBase.isNotEmpty ? mensajeBase : fallbackMensaje;
 
-  if (!result.stockAjustado) {
-    return '$base • Nuevo total: $totalStr bolsas (sin ajuste de stock en cava)';
+  if (!stockAjustado) {
+    return '$base • $etiquetaTotal: $totalStr bolsas (sin ajuste de stock en cava)';
   }
 
   final partesStock = <String>[
-    if (result.stockSede1 != null)
-      '${SupabaseConfig.sedePrincipalNombre}: ${formatearCantidadHielo(result.stockSede1!)}',
-    if (result.stockSede2 != null)
-      '${SupabaseConfig.sedeSecundariaNombre}: ${formatearCantidadHielo(result.stockSede2!)}',
+    if (stockSede1 != null)
+      '${SupabaseConfig.sedePrincipalNombre}: ${formatearCantidadHielo(stockSede1)}',
+    if (stockSede2 != null)
+      '${SupabaseConfig.sedeSecundariaNombre}: ${formatearCantidadHielo(stockSede2)}',
   ];
   final detalleStock = partesStock.isNotEmpty
-      ? 'Stock en cava ajustado (${partesStock.join(' · ')})'
-      : 'Stock en cava ajustado';
+      ? '$detalleAjuste (${partesStock.join(' · ')})'
+      : detalleAjuste;
 
-  return '$base • Nuevo total: $totalStr bolsas • $detalleStock';
+  return '$base • $etiquetaTotal: $totalStr bolsas • $detalleStock';
+}
+
+/// Construye un mensaje informativo para el `SnackBar` tras editar un registro de hielo.
+String formatearMensajeEdicionHielo(EdicionRegistroHieloResult result) {
+  return _formatearMensajeResultadoStockHielo(
+    mensajeBase: result.mensaje,
+    fallbackMensaje: 'Registro de hielo actualizado',
+    etiquetaTotal: 'Nuevo total',
+    totalDia: result.totalDia,
+    stockAjustado: result.stockAjustado,
+    stockSede1: result.stockSede1,
+    stockSede2: result.stockSede2,
+    detalleAjuste: 'Stock en cava ajustado',
+  );
+}
+
+/// Construye un mensaje informativo para el `SnackBar` tras eliminar un registro de hielo.
+String formatearMensajeEliminacionHielo(EliminacionRegistroHieloResult result) {
+  return _formatearMensajeResultadoStockHielo(
+    mensajeBase: result.mensaje,
+    fallbackMensaje: 'Registro de hielo eliminado',
+    etiquetaTotal: 'Total eliminado',
+    totalDia: result.totalDia,
+    stockAjustado: result.stockAjustado,
+    stockSede1: result.stockSede1,
+    stockSede2: result.stockSede2,
+    detalleAjuste: 'Stock en cava revertido',
+  );
+}
+
+/// Muestra un `SnackBar` de resultado o error con contraste uniforme en el módulo de hielo.
+void mostrarSnackBarHielo(
+  BuildContext context, {
+  required String mensaje,
+  bool esError = false,
+}) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(
+          mensaje,
+          style: TextStyle(
+            color: esError ? Colors.white : AppTheme.background,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        backgroundColor: esError ? AppTheme.errorCoral : AppTheme.successMint,
+      ),
+    );
+}
+
+class _HieloAccionIconButton extends StatelessWidget {
+  final VoidCallback? onPressed;
+  final String tooltip;
+  final IconData icon;
+  final Color color;
+
+  const _HieloAccionIconButton({
+    required this.onPressed,
+    required this.tooltip,
+    required this.icon,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      onPressed: onPressed,
+      tooltip: tooltip,
+      icon: Icon(icon, size: 20, color: color),
+      style: IconButton.styleFrom(
+        backgroundColor: color.withValues(alpha: 0.12),
+        side: BorderSide(color: color.withValues(alpha: 0.30)),
+        minimumSize: const Size(40, 40),
+        padding: const EdgeInsets.all(8),
+      ),
+    );
+  }
 }
 
 /// Botón reutilizable de edición para registros diarios de hielo.
@@ -430,20 +515,28 @@ class HieloEditarRegistroIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
+    return _HieloAccionIconButton(
       onPressed: onPressed,
       tooltip: 'Editar cantidad',
-      icon: const Icon(
-        Icons.edit_outlined,
-        size: 20,
-        color: AppTheme.primaryAmber,
-      ),
-      style: IconButton.styleFrom(
-        backgroundColor: AppTheme.primaryAmber.withValues(alpha: 0.12),
-        side: BorderSide(color: AppTheme.primaryAmber.withValues(alpha: 0.30)),
-        minimumSize: const Size(40, 40),
-        padding: const EdgeInsets.all(8),
-      ),
+      icon: Icons.edit_outlined,
+      color: AppTheme.primaryAmber,
+    );
+  }
+}
+
+/// Botón reutilizable de eliminación para registros diarios de hielo.
+class HieloEliminarRegistroIconButton extends StatelessWidget {
+  final VoidCallback? onPressed;
+
+  const HieloEliminarRegistroIconButton({super.key, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return _HieloAccionIconButton(
+      onPressed: onPressed,
+      tooltip: 'Eliminar registro',
+      icon: Icons.delete_outline,
+      color: AppTheme.errorCoral,
     );
   }
 }
@@ -452,8 +545,14 @@ class HieloEditarRegistroIconButton extends StatelessWidget {
 class RegistroHieloCard extends StatelessWidget {
   final RegistroHielo registro;
   final VoidCallback? onEditar;
+  final VoidCallback? onEliminar;
 
-  const RegistroHieloCard({super.key, required this.registro, this.onEditar});
+  const RegistroHieloCard({
+    super.key,
+    required this.registro,
+    this.onEditar,
+    this.onEliminar,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -535,6 +634,10 @@ class RegistroHieloCard extends StatelessWidget {
                 if (onEditar != null) ...[
                   const SizedBox(width: 4),
                   HieloEditarRegistroIconButton(onPressed: onEditar!),
+                ],
+                if (onEliminar != null) ...[
+                  const SizedBox(width: 4),
+                  HieloEliminarRegistroIconButton(onPressed: onEliminar!),
                 ],
               ],
             ),
@@ -1177,15 +1280,257 @@ typedef EditarRegistroHieloCallback =
       String? observaciones,
     });
 
+/// Callback para eliminar un registro diario de hielo.
+typedef EliminarRegistroHieloCallback =
+    Future<EliminacionRegistroHieloResult> Function({
+      required String registroId,
+    });
+
+/// Resultado tipado emitido por [EditarRegistroHieloDialog] según la acción ejecutada.
+sealed class AccionRegistroHieloDialogResult {
+  const AccionRegistroHieloDialogResult();
+}
+
+class RegistroHieloDialogEditado extends AccionRegistroHieloDialogResult {
+  final EdicionRegistroHieloResult edicion;
+  const RegistroHieloDialogEditado(this.edicion);
+}
+
+class RegistroHieloDialogEliminado extends AccionRegistroHieloDialogResult {
+  final EliminacionRegistroHieloResult eliminacion;
+  const RegistroHieloDialogEliminado(this.eliminacion);
+}
+
+/// Diálogo reutilizable de confirmación antes de eliminar un registro de hielo.
+Future<bool> confirmarEliminacionRegistroHielo(
+  BuildContext context,
+  RegistroHielo registro,
+) async {
+  final fechaStr = DateFormat('dd/MM/yyyy').format(registro.fecha);
+  final ordenStr = registro.ordenRegistro > 1
+      ? ' (#${registro.ordenRegistro})'
+      : '';
+
+  final confirmado = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogContext) => AlertDialog(
+      backgroundColor: AppTheme.surface,
+      title: const Row(
+        children: [
+          Icon(Icons.delete_outline, color: AppTheme.errorCoral, size: 22),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '¿Eliminar registro de hielo?',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceVariant,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppTheme.borderLight),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Fecha: $fechaStr$ordenStr',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${SupabaseConfig.sedePrincipalNombre}: ${formatearCantidadHielo(registro.hieloSede1)} bolsas',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${SupabaseConfig.sedeSecundariaNombre}: ${formatearCantidadHielo(registro.hieloSede2)} bolsas',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Total: ${formatearCantidadHielo(registro.totalDia)} bolsas',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.primaryAmber,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppTheme.errorCoral.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: AppTheme.errorCoral.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: const Text(
+                  'Esta acción no se puede deshacer. Si el registro tiene movimientos de inventario asociados, se revertirá el stock en cava (si hay stock disponible).',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textPrimary),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('Cancelar'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppTheme.errorCoral,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('Eliminar'),
+        ),
+      ],
+    ),
+  );
+
+  return confirmado == true;
+}
+
+/// Abre [EditarRegistroHieloDialog], comunica el resultado en `SnackBar`
+/// y retorna `true` si el registro fue editado o eliminado.
+Future<bool> abrirDialogoEditarRegistroHielo({
+  required BuildContext context,
+  required RegistroHielo registro,
+  required EditarRegistroHieloCallback onEditarRegistro,
+  required EliminarRegistroHieloCallback onEliminarRegistro,
+}) async {
+  final result = await showDialog<AccionRegistroHieloDialogResult>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => EditarRegistroHieloDialog(
+      registro: registro,
+      onEditarRegistro: onEditarRegistro,
+      onEliminarRegistro: onEliminarRegistro,
+    ),
+  );
+
+  if (result == null || !context.mounted) return false;
+
+  switch (result) {
+    case RegistroHieloDialogEditado(:final edicion):
+      mostrarSnackBarHielo(
+        context,
+        mensaje: formatearMensajeEdicionHielo(edicion),
+      );
+    case RegistroHieloDialogEliminado(:final eliminacion):
+      mostrarSnackBarHielo(
+        context,
+        mensaje: formatearMensajeEliminacionHielo(eliminacion),
+      );
+  }
+  return true;
+}
+
+/// Solicita confirmación, ejecuta la eliminación con diálogo de progreso anti-doble-envío,
+/// muestra el `SnackBar` correspondiente y retorna `true` si se eliminó con éxito.
+Future<bool> confirmarYEliminarRegistroHielo({
+  required BuildContext context,
+  required RegistroHielo registro,
+  required EliminarRegistroHieloCallback onEliminarRegistro,
+}) async {
+  final confirmado = await confirmarEliminacionRegistroHielo(context, registro);
+  if (!confirmado || !context.mounted) return false;
+
+  var progresoAbierto = true;
+  final navigator = Navigator.of(context, rootNavigator: true);
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    useRootNavigator: true,
+    builder: (_) => const PopScope(
+      canPop: false,
+      child: AlertDialog(
+        backgroundColor: AppTheme.surface,
+        content: Row(
+          children: [
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.5,
+                color: AppTheme.errorCoral,
+              ),
+            ),
+            SizedBox(width: 14),
+            Expanded(
+              child: Text(
+                'Eliminando registro de hielo...',
+                style: TextStyle(fontSize: 14, color: AppTheme.textPrimary),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  ).whenComplete(() => progresoAbierto = false);
+
+  try {
+    final result = await onEliminarRegistro(registroId: registro.id);
+    if (progresoAbierto && navigator.mounted) {
+      navigator.pop();
+    }
+    if (!context.mounted) return true;
+    mostrarSnackBarHielo(
+      context,
+      mensaje: formatearMensajeEliminacionHielo(result),
+    );
+    return true;
+  } catch (e) {
+    if (progresoAbierto && navigator.mounted) {
+      navigator.pop();
+    }
+    if (context.mounted) {
+      mostrarSnackBarHielo(context, mensaje: e.toString(), esError: true);
+    }
+    return false;
+  }
+}
+
 /// Modal de edición de cantidades y observaciones de un registro diario de hielo.
 class EditarRegistroHieloDialog extends StatefulWidget {
   final RegistroHielo registro;
   final EditarRegistroHieloCallback onEditarRegistro;
+  final EliminarRegistroHieloCallback? onEliminarRegistro;
 
   const EditarRegistroHieloDialog({
     super.key,
     required this.registro,
     required this.onEditarRegistro,
+    this.onEliminarRegistro,
   });
 
   @override
@@ -1289,7 +1634,35 @@ class _EditarRegistroHieloDialogState extends State<EditarRegistroHieloDialog> {
       );
 
       if (!mounted) return;
-      Navigator.of(context).pop(result);
+      Navigator.of(context).pop(RegistroHieloDialogEditado(result));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSaving = false;
+        _errorMensaje = e.toString();
+      });
+    }
+  }
+
+  Future<void> _confirmarYEliminar() async {
+    if (_isSaving || widget.onEliminarRegistro == null) return;
+    final confirmado = await confirmarEliminacionRegistroHielo(
+      context,
+      widget.registro,
+    );
+    if (!confirmado || !mounted) return;
+
+    setState(() {
+      _isSaving = true;
+      _errorMensaje = null;
+    });
+
+    try {
+      final result = await widget.onEliminarRegistro!(
+        registroId: widget.registro.id,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(RegistroHieloDialogEliminado(result));
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1309,16 +1682,26 @@ class _EditarRegistroHieloDialogState extends State<EditarRegistroHieloDialog> {
       canPop: !_isSaving,
       child: AlertDialog(
         backgroundColor: AppTheme.surface,
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.edit_outlined, color: AppTheme.primaryAmber, size: 22),
-            SizedBox(width: 8),
-            Expanded(
+            const Icon(
+              Icons.edit_outlined,
+              color: AppTheme.primaryAmber,
+              size: 22,
+            ),
+            const SizedBox(width: 8),
+            const Expanded(
               child: Text(
                 'Editar Registro de Hielo',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
             ),
+            if (widget.onEliminarRegistro != null) ...[
+              const SizedBox(width: 4),
+              HieloEliminarRegistroIconButton(
+                onPressed: _isSaving ? null : _confirmarYEliminar,
+              ),
+            ],
           ],
         ),
         content: SingleChildScrollView(

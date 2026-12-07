@@ -44,6 +44,7 @@ class _VerRegistroHieloScreenState extends State<VerRegistroHieloScreen> {
   ResumenRegistroHielo _resumenPeriodo = const ResumenRegistroHielo.empty();
   List<RegistroHielo> _registrosPeriodo = [];
   bool _isLoading = true;
+  bool _procesandoAccionRegistro = false;
   String? _errorMensaje;
   bool _huboCambios = false;
 
@@ -279,30 +280,41 @@ class _VerRegistroHieloScreenState extends State<VerRegistroHieloScreen> {
   }
 
   Future<void> _abrirModalEditarRegistro(RegistroHielo registro) async {
-    final result = await showDialog<EdicionRegistroHieloResult>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => EditarRegistroHieloDialog(
+    if (_procesandoAccionRegistro) return;
+    _procesandoAccionRegistro = true;
+    try {
+      final actualizado = await abrirDialogoEditarRegistroHielo(
+        context: context,
         registro: registro,
         onEditarRegistro: _hieloService.editarRegistroHielo,
-      ),
-    );
-
-    if (result != null && mounted) {
-      _huboCambios = true;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            formatearMensajeEdicionHielo(result),
-            style: const TextStyle(
-              color: AppTheme.background,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          backgroundColor: AppTheme.successMint,
-        ),
+        onEliminarRegistro: _hieloService.eliminarRegistroHielo,
       );
-      await _cargarRegistros();
+
+      if (actualizado && mounted) {
+        _huboCambios = true;
+        await _cargarRegistros();
+      }
+    } finally {
+      _procesandoAccionRegistro = false;
+    }
+  }
+
+  Future<void> _eliminarRegistroDirecto(RegistroHielo registro) async {
+    if (_procesandoAccionRegistro) return;
+    _procesandoAccionRegistro = true;
+    try {
+      final eliminado = await confirmarYEliminarRegistroHielo(
+        context: context,
+        registro: registro,
+        onEliminarRegistro: _hieloService.eliminarRegistroHielo,
+      );
+
+      if (eliminado && mounted) {
+        _huboCambios = true;
+        await _cargarRegistros();
+      }
+    } finally {
+      _procesandoAccionRegistro = false;
     }
   }
 
@@ -464,6 +476,8 @@ class _VerRegistroHieloScreenState extends State<VerRegistroHieloScreen> {
                           return RegistroHieloCard(
                             registro: registro,
                             onEditar: () => _abrirModalEditarRegistro(registro),
+                            onEliminar: () =>
+                                _eliminarRegistroDirecto(registro),
                           );
                         },
                       );
@@ -836,8 +850,17 @@ class _VerRegistroHieloScreenState extends State<VerRegistroHieloScreen> {
                       ),
                     ),
                     DataCell(
-                      HieloEditarRegistroIconButton(
-                        onPressed: () => _abrirModalEditarRegistro(r),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          HieloEditarRegistroIconButton(
+                            onPressed: () => _abrirModalEditarRegistro(r),
+                          ),
+                          const SizedBox(width: 6),
+                          HieloEliminarRegistroIconButton(
+                            onPressed: () => _eliminarRegistroDirecto(r),
+                          ),
+                        ],
                       ),
                     ),
                   ],

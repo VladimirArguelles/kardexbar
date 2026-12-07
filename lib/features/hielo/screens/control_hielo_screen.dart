@@ -30,6 +30,7 @@ class _ControlHieloScreenState extends State<ControlHieloScreen> {
   InsumoInventario? _hieloSecundaria;
 
   bool _isLoading = true;
+  bool _procesandoAccionRegistro = false;
   String? _errorMensaje;
   String _sedePrincipalId = SupabaseConfig.defaultSedePrincipalId;
   String _sedeSecundariaId = SupabaseConfig.defaultSedeSecundariaId;
@@ -223,29 +224,39 @@ class _ControlHieloScreenState extends State<ControlHieloScreen> {
   }
 
   Future<void> _abrirModalEditarRegistro(RegistroHielo registro) async {
-    final result = await showDialog<EdicionRegistroHieloResult>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => EditarRegistroHieloDialog(
+    if (_procesandoAccionRegistro) return;
+    _procesandoAccionRegistro = true;
+    try {
+      final actualizado = await abrirDialogoEditarRegistroHielo(
+        context: context,
         registro: registro,
         onEditarRegistro: _hieloService.editarRegistroHielo,
-      ),
-    );
-
-    if (result != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            formatearMensajeEdicionHielo(result),
-            style: const TextStyle(
-              color: AppTheme.background,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          backgroundColor: AppTheme.successMint,
-        ),
+        onEliminarRegistro: _hieloService.eliminarRegistroHielo,
       );
-      await _cargarDatosHielo();
+
+      if (actualizado && mounted) {
+        await _cargarDatosHielo();
+      }
+    } finally {
+      _procesandoAccionRegistro = false;
+    }
+  }
+
+  Future<void> _eliminarRegistroDirecto(RegistroHielo registro) async {
+    if (_procesandoAccionRegistro) return;
+    _procesandoAccionRegistro = true;
+    try {
+      final eliminado = await confirmarYEliminarRegistroHielo(
+        context: context,
+        registro: registro,
+        onEliminarRegistro: _hieloService.eliminarRegistroHielo,
+      );
+
+      if (eliminado && mounted) {
+        await _cargarDatosHielo();
+      }
+    } finally {
+      _procesandoAccionRegistro = false;
     }
   }
 
@@ -588,6 +599,7 @@ class _ControlHieloScreenState extends State<ControlHieloScreen> {
             (registro) => RegistroHieloCard(
               registro: registro,
               onEditar: () => _abrirModalEditarRegistro(registro),
+              onEliminar: () => _eliminarRegistroDirecto(registro),
             ),
           ),
           const SizedBox(height: 6),

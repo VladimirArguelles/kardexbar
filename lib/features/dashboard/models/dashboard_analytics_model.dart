@@ -157,10 +157,79 @@ class DiferenciaDetalle {
   }
 }
 
+class ProductoCatalogoItem {
+  final String id;
+  final String nombre;
+  final String categoria;
+  final double precio;
+  final double factorUnidades;
+  final bool activo;
+
+  const ProductoCatalogoItem({
+    required this.id,
+    required this.nombre,
+    required this.categoria,
+    required this.precio,
+    this.factorUnidades = 1.0,
+    this.activo = true,
+  });
+
+  factory ProductoCatalogoItem.fromJson(Map<String, dynamic> json) {
+    final factor = _toDouble(json['factor_unidades']);
+    return ProductoCatalogoItem(
+      id: (json['id'] ?? '').toString().trim(),
+      nombre: (json['nombre'] ?? '').toString().trim(),
+      categoria: (json['categoria'] ?? 'Otros').toString().trim(),
+      precio: _toDouble(json['precio']),
+      factorUnidades: factor > 0 ? factor : 1.0,
+      activo: json['activo'] != false,
+    );
+  }
+}
+
+class RegistroDiferenciaResult {
+  final bool success;
+  final String mensaje;
+  final String diferenciaId;
+  final DiferenciaDetalle? detalle;
+
+  const RegistroDiferenciaResult({
+    required this.success,
+    required this.mensaje,
+    required this.diferenciaId,
+    this.detalle,
+  });
+
+  factory RegistroDiferenciaResult.fromJson(Map<String, dynamic> json) {
+    final rawDetalle = json['detalle'];
+    DiferenciaDetalle? detalle;
+    if (rawDetalle is Map<String, dynamic>) {
+      detalle = DiferenciaDetalle.fromJson(rawDetalle);
+    } else if (rawDetalle is Map) {
+      detalle = DiferenciaDetalle.fromJson(
+        Map<String, dynamic>.from(rawDetalle),
+      );
+    }
+
+    return RegistroDiferenciaResult(
+      success: json['success'] == true,
+      mensaje: (json['mensaje'] ?? '').toString(),
+      diferenciaId: (json['diferencia_id'] ?? '').toString().trim(),
+      detalle: detalle,
+    );
+  }
+}
+
 double _toDouble(Object? value) {
   if (value == null) return 0.0;
   if (value is num) return value.toDouble();
-  return double.tryParse(value.toString()) ?? 0.0;
+  final raw = value.toString().trim();
+  if (raw.isEmpty) return 0.0;
+  final normalized =
+      raw.contains(',') && !raw.contains('.') && ','.allMatches(raw).length == 1
+      ? raw.replaceAll(',', '.')
+      : raw;
+  return double.tryParse(normalized) ?? 0.0;
 }
 
 int _toInt(Object? value) {

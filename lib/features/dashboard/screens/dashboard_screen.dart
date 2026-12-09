@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../comandas/models/caja_import_model.dart';
+import '../../comandas/widgets/importar_caja_dialog.dart';
 import '../models/dashboard_analytics_model.dart';
 import '../services/dashboard_service.dart';
 import '../widgets/dashboard_bar_chart.dart';
@@ -149,6 +151,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _abrirImportarCaja() async {
+    final result = await showDialog<CajaImportResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const ImportarCajaDialog(),
+    );
+
+    if (!mounted || result == null) return;
+    if (result.importadas > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.mensaje.isNotEmpty
+                ? result.mensaje
+                : 'Se importaron ${result.importadas} venta(s) de caja (${_currencyFormat.format(result.montoImportado)})',
+          ),
+          backgroundColor: AppTheme.successMint,
+        ),
+      );
+      await _cargarAnalytics();
+    } else if (result.mensaje.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.mensaje),
+          backgroundColor: AppTheme.secondaryCyan,
+        ),
+      );
+    }
+  }
+
   void _abrirDetalleDiferencias() {
     final difs = _data?.diferencias;
     if (difs == null) return;
@@ -159,6 +191,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         meseroSeleccionado: _meseroFiltro == 'TODOS' ? 'Todos' : _meseroFiltro,
         detalle: difs.detalle,
         totalDiferencias: difs.totalDiferencias,
+        meserosDisponibles: difs.meserosDisponibles,
+        fechaReferencia: _fechaFin,
+        onDiferenciaRegistrada: _cargarAnalytics,
       ),
     );
   }
@@ -298,6 +333,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       : AppTheme.borderLight,
                 ),
                 backgroundColor: AppTheme.surfaceVariant.withValues(alpha: 0.4),
+              ),
+            ),
+            ElevatedButton.icon(
+              onPressed: _abrirImportarCaja,
+              icon: const Icon(Icons.upload_file_rounded, size: 17),
+              label: const Text(
+                'Importar Caja',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _amberAccent,
+                foregroundColor: const Color(0xFF00162B),
+                minimumSize: const Size(0, 36),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
               ),
             ),
           ],

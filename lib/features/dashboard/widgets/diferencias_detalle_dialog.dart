@@ -3,19 +3,100 @@ import 'package:intl/intl.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../models/dashboard_analytics_model.dart';
+import 'registrar_diferencia_venta_dialog.dart';
+
+export 'registrar_diferencia_venta_dialog.dart';
 
 /// Modal de detalle completo para las diferencias Caja vs. Barra.
-class DiferenciasDetalleDialog extends StatelessWidget {
+class DiferenciasDetalleDialog extends StatefulWidget {
   final String meseroSeleccionado;
   final List<DiferenciaDetalle> detalle;
   final double totalDiferencias;
+  final List<String> meserosDisponibles;
+  final DateTime? fechaReferencia;
+  final VoidCallback? onDiferenciaRegistrada;
+  final Future<void> Function()? onRecargarAnalytics;
+  final Future<List<ProductoCatalogoItem>> Function()? onLoadProductos;
+  final RegistrarDiferenciaCallback? onRegistrarDiferencia;
 
   const DiferenciasDetalleDialog({
     super.key,
     required this.meseroSeleccionado,
     required this.detalle,
     required this.totalDiferencias,
+    this.meserosDisponibles = const <String>[],
+    this.fechaReferencia,
+    this.onDiferenciaRegistrada,
+    this.onRecargarAnalytics,
+    this.onLoadProductos,
+    this.onRegistrarDiferencia,
   });
+
+  @override
+  State<DiferenciasDetalleDialog> createState() =>
+      _DiferenciasDetalleDialogState();
+}
+
+class _DiferenciasDetalleDialogState extends State<DiferenciasDetalleDialog> {
+  late List<DiferenciaDetalle> _detalle;
+  late double _totalDiferencias;
+  String? _mensajeConfirmacion;
+
+  @override
+  void initState() {
+    super.initState();
+    _detalle = List<DiferenciaDetalle>.from(widget.detalle);
+    _totalDiferencias = widget.totalDiferencias;
+  }
+
+  @override
+  void didUpdateWidget(covariant DiferenciasDetalleDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.detalle != widget.detalle ||
+        oldWidget.totalDiferencias != widget.totalDiferencias) {
+      _detalle = List<DiferenciaDetalle>.from(widget.detalle);
+      _totalDiferencias = widget.totalDiferencias;
+    }
+  }
+
+  Future<void> _abrirRegistrarDiferencia() async {
+    final result = await showDialog<RegistroDiferenciaResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => RegistrarDiferenciaVentaDialog(
+        meseroSeleccionado: widget.meseroSeleccionado,
+        meserosDisponibles: widget.meserosDisponibles,
+        fechaReferencia: widget.fechaReferencia,
+        onLoadProductos: widget.onLoadProductos,
+        onRegistrarDiferencia: widget.onRegistrarDiferencia,
+      ),
+    );
+
+    if (!mounted || result == null) return;
+    final nuevoDetalle = result.detalle;
+    if (!result.success || nuevoDetalle == null) return;
+
+    final mensaje = result.mensaje.isNotEmpty
+        ? result.mensaje
+        : 'Diferencia registrada: ${nuevoDetalle.producto}';
+
+    setState(() {
+      _detalle.insert(0, nuevoDetalle);
+      _totalDiferencias = double.parse(
+        (_totalDiferencias + nuevoDetalle.totalDiferencia).toStringAsFixed(2),
+      );
+      _mensajeConfirmacion = mensaje;
+    });
+
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(mensaje), backgroundColor: AppTheme.successMint),
+    );
+
+    widget.onDiferenciaRegistrada?.call();
+    if (widget.onRecargarAnalytics != null) {
+      widget.onRecargarAnalytics!().catchError((Object _) {});
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +115,7 @@ class DiferenciasDetalleDialog extends StatelessWidget {
       ),
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 920, maxHeight: 620),
+        constraints: const BoxConstraints(maxWidth: 920, maxHeight: 640),
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
@@ -61,7 +142,7 @@ class DiferenciasDetalleDialog extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          'Filtro: $meseroSeleccionado • Total: ${currencyFormat.format(totalDiferencias)}',
+                          'Filtro: ${widget.meseroSeleccionado} • Total: ${currencyFormat.format(_totalDiferencias)}',
                           style: const TextStyle(
                             color: AppTheme.textSecondary,
                             fontSize: 12,
@@ -71,16 +152,60 @@ class DiferenciasDetalleDialog extends StatelessWidget {
                     ),
                   ),
                   IconButton(
+                    tooltip: 'Registrar venta no registrada por caja',
+                    icon: const Icon(
+                      Icons.add_circle_outline,
+                      color: Color(0xFFFFC107),
+                    ),
+                    onPressed: _abrirRegistrarDiferencia,
+                  ),
+                  IconButton(
+                    tooltip: 'Cerrar',
                     icon: const Icon(Icons.close, color: AppTheme.textMuted),
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
               ),
+              if (_mensajeConfirmacion != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppTheme.successMint.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: AppTheme.successMint.withValues(alpha: 0.6),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.check_circle_outline,
+                        color: AppTheme.successMint,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _mensajeConfirmacion!,
+                          style: const TextStyle(
+                            color: AppTheme.textPrimary,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               const Divider(height: 1),
               const SizedBox(height: 12),
               Expanded(
-                child: detalle.isEmpty
+                child: _detalle.isEmpty
                     ? const Center(
                         child: Text(
                           'No hay diferencias registradas para este filtro.',
@@ -112,7 +237,7 @@ class DiferenciasDetalleDialog extends StatelessWidget {
                               DataColumn(label: Text('Dif.'), numeric: true),
                               DataColumn(label: Text('Total'), numeric: true),
                             ],
-                            rows: detalle.map((item) {
+                            rows: _detalle.map((item) {
                               final difColor = item.diferenciaUnidades == 0
                                   ? AppTheme.textSecondary
                                   : item.diferenciaUnidades < 0

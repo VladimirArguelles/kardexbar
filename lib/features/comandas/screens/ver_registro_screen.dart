@@ -4,8 +4,10 @@ import 'package:intl/intl.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/export_print_widget.dart';
 import '../../../core/widgets/ticket_pos_barra.dart';
+import '../models/caja_import_model.dart';
 import '../models/comanda_model.dart';
 import '../services/comandas_service.dart';
+import '../widgets/importar_caja_dialog.dart';
 
 /// Widget y Pantalla "Ver Registro":
 /// Cuenta con un buscador Calendario interactivo para consultar cualquier fecha,
@@ -102,6 +104,36 @@ class _VerRegistroScreenState extends State<VerRegistroScreen> {
 
   double get _totalRecaudado =>
       _comandas.fold(0.0, (sum, c) => sum + c.precioTotal);
+
+  Future<void> _abrirImportarCaja() async {
+    final result = await showDialog<CajaImportResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const ImportarCajaDialog(),
+    );
+
+    if (!mounted || result == null) return;
+    if (result.importadas > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.mensaje.isNotEmpty
+                ? result.mensaje
+                : 'Se importaron ${result.importadas} venta(s) de caja',
+          ),
+          backgroundColor: AppTheme.successMint,
+        ),
+      );
+      await _cargarRegistro();
+    } else if (result.mensaje.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.mensaje),
+          backgroundColor: AppTheme.secondaryCyan,
+        ),
+      );
+    }
+  }
 
   void _descargarOImprimirRegistro() {
     final dateFormat = DateFormat('dd/MM/yyyy HH:mm');
@@ -278,14 +310,20 @@ class _VerRegistroScreenState extends State<VerRegistroScreen> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                // Botones rápidos de fecha y acción Descargar / Imprimir
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                // Botones rápidos de fecha y acciones (Importar Caja / Descargar / Imprimir)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
                       children: [
                         OutlinedButton(
                           style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 36),
                             visualDensity: VisualDensity.compact,
                             foregroundColor: esHoy
                                 ? AppTheme.primaryAmber
@@ -303,9 +341,9 @@ class _VerRegistroScreenState extends State<VerRegistroScreen> {
                             style: TextStyle(fontSize: 12),
                           ),
                         ),
-                        const SizedBox(width: 6),
                         OutlinedButton(
                           style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 36),
                             visualDensity: VisualDensity.compact,
                             foregroundColor: AppTheme.textSecondary,
                             side: const BorderSide(color: AppTheme.borderLight),
@@ -321,30 +359,66 @@ class _VerRegistroScreenState extends State<VerRegistroScreen> {
                         ),
                       ],
                     ),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.primaryAmber,
-                        foregroundColor: AppTheme.background,
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 36),
+                            visualDensity: VisualDensity.compact,
+                            foregroundColor: AppTheme.secondaryCyan,
+                            side: const BorderSide(
+                              color: AppTheme.secondaryCyan,
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.upload_file_outlined,
+                            size: 16,
+                          ),
+                          label: const Text(
+                            'Importar Caja',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          onPressed: _abrirImportarCaja,
                         ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.primaryAmber,
+                            foregroundColor: AppTheme.background,
+                            minimumSize: const Size(0, 36),
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          icon: const Icon(Icons.print, size: 16),
+                          label: const Text(
+                            'Descargar / Imprimir',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          onPressed: _comandas.isEmpty
+                              ? null
+                              : _descargarOImprimirRegistro,
                         ),
-                      ),
-                      icon: const Icon(Icons.print, size: 16),
-                      label: const Text(
-                        'Descargar / Imprimir',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      onPressed: _comandas.isEmpty
-                          ? null
-                          : _descargarOImprimirRegistro,
+                      ],
                     ),
                   ],
                 ),

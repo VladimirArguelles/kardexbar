@@ -7,6 +7,8 @@ import '../../../core/widgets/ticket_pos_barra.dart';
 import '../models/caja_import_model.dart';
 import '../models/comanda_model.dart';
 import '../services/comandas_service.dart';
+import '../widgets/comanda_filter_selector.dart';
+import '../widgets/comanda_ui_helpers.dart';
 import '../widgets/importar_caja_dialog.dart';
 
 /// Widget y Pantalla "Ver Registro":
@@ -14,52 +16,99 @@ import '../widgets/importar_caja_dialog.dart';
 /// ver el registro completo de comandas y ventas, y descargar o imprimir reportes.
 class VerRegistroScreen extends StatefulWidget {
   final DateTime? fechaInicial;
+  final ComandasService? service;
 
-  const VerRegistroScreen({super.key, this.fechaInicial});
+  const VerRegistroScreen({super.key, this.fechaInicial, this.service});
 
   @override
   State<VerRegistroScreen> createState() => _VerRegistroScreenState();
 }
 
 class _VerRegistroScreenState extends State<VerRegistroScreen> {
-  final _service = ComandasService();
+  late final ComandasService _service = widget.service ?? ComandasService();
   final _filtroClienteController = TextEditingController();
+  final _filtroMeseroController = TextEditingController();
   final _filtroProductoController = TextEditingController();
 
   late DateTime _fechaSeleccionada;
   List<Comanda> _comandas = [];
+  List<String> _clientesOpciones = const [];
+  List<String> _meserosOpciones = const [];
+  List<String> _productosOpciones = const [];
   bool _isLoading = true;
+  int _requestToken = 0;
 
   @override
   void initState() {
     super.initState();
     _fechaSeleccionada = widget.fechaInicial ?? DateTime.now();
+    _cargarOpcionesFiltros();
     _cargarRegistro();
   }
 
   @override
   void dispose() {
     _filtroClienteController.dispose();
+    _filtroMeseroController.dispose();
     _filtroProductoController.dispose();
     super.dispose();
   }
 
+  Future<void> _cargarOpcionesFiltros() async {
+    ComandaSelectorOptions? selectorOptions;
+    List<ProductoBarra>? productos;
+
+    await Future.wait([
+      () async {
+        try {
+          selectorOptions = await _service.getSelectorOptions();
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          productos = await _service.getProductosBarra();
+        } catch (_) {}
+      }(),
+    ]);
+
+    if (!mounted) return;
+    setState(() {
+      if (selectorOptions != null) {
+        _clientesOpciones = selectorOptions!.clientes;
+        _meserosOpciones = selectorOptions!.meseros;
+      }
+      if (productos != null) {
+        final seen = <String>{};
+        final nombres = <String>[];
+        for (final p in productos!) {
+          final nombre = p.nombre.trim();
+          if (nombre.isNotEmpty && seen.add(nombre.toLowerCase())) {
+            nombres.add(nombre);
+          }
+        }
+        _productosOpciones = nombres;
+      }
+    });
+  }
+
   Future<void> _cargarRegistro() async {
+    final token = ++_requestToken;
     setState(() => _isLoading = true);
     try {
       final list = await _service.getHistorialComandas(
         fecha: _fechaSeleccionada,
         filtroCliente: _filtroClienteController.text,
         filtroProducto: _filtroProductoController.text,
+        filtroMesero: _filtroMeseroController.text,
       );
-      if (mounted) {
+      if (mounted && token == _requestToken) {
         setState(() {
           _comandas = list;
           _isLoading = false;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && token == _requestToken) {
         setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -70,6 +119,20 @@ class _VerRegistroScreenState extends State<VerRegistroScreen> {
       }
     }
   }
+
+  void _limpiarFiltros() {
+    setState(() {
+      _filtroClienteController.clear();
+      _filtroMeseroController.clear();
+      _filtroProductoController.clear();
+    });
+    _cargarRegistro();
+  }
+
+  bool get _tieneFiltrosActivos =>
+      _filtroClienteController.text.trim().isNotEmpty ||
+      _filtroMeseroController.text.trim().isNotEmpty ||
+      _filtroProductoController.text.trim().isNotEmpty;
 
   void _seleccionarFecha(DateTime nuevaFecha) {
     setState(() => _fechaSeleccionada = nuevaFecha);
@@ -136,28 +199,34 @@ class _VerRegistroScreenState extends State<VerRegistroScreen> {
   }
 
   void _descargarOImprimirRegistro() {
-    final dateFormat = DateFormat('dd/MM/yyyy HH:mm');
     final List<List<String>> filas = [];
 
     for (final cmd in _comandas) {
       final ticketId = cmd.numeroTicket ?? cmd.id.substring(0, 8);
+      final fechaHora = formatearFechaComanda(cmd, separadorGuion: false);
       if (cmd.detalles.isEmpty) {
         filas.add([
           ticketId,
-          dateFormat.format(cmd.fecha),
+          fechaHora,
           cmd.nombreCliente,
+          cmd.mesero,
+          '-',
           'Sin detalles',
           '0',
+          '\$0.00',
           '\$${cmd.precioTotal.toStringAsFixed(2)}',
         ]);
       } else {
         for (final d in cmd.detalles) {
           filas.add([
             ticketId,
-            dateFormat.format(cmd.fecha),
+            fechaHora,
             cmd.nombreCliente,
+            cmd.mesero,
+            d.categoria.trim().isNotEmpty ? d.categoria.trim() : '-',
             d.nombreProducto,
-            d.cantidad.toStringAsFixed(0),
+            formatearCantidadComanda(d.cantidad),
+            '\$${d.precioUnitario.toStringAsFixed(2)}',
             '\$${d.subtotal.toStringAsFixed(2)}',
           ]);
         }
@@ -181,8 +250,11 @@ class _VerRegistroScreenState extends State<VerRegistroScreen> {
           'Ticket #',
           'Fecha / Hora',
           'Cliente',
+          'Mesero',
+          'Categoría',
           'Producto',
           'Cant',
+          'Precio Unit.',
           'Total',
         ],
         filasTabla: filas,
@@ -422,6 +494,129 @@ class _VerRegistroScreenState extends State<VerRegistroScreen> {
                     ),
                   ],
                 ),
+                // 1B. FILTROS DE CLIENTE, MESERO Y PRODUCTO
+                const SizedBox(height: 10),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final clienteFilter = ComandaFiltroTextoSelector(
+                      controller: _filtroClienteController,
+                      opciones: _clientesOpciones,
+                      labelText: 'Cliente',
+                      hintText: 'Filtrar por cliente...',
+                      prefixIcon: const Icon(
+                        Icons.person_search,
+                        color: AppTheme.secondaryCyan,
+                        size: 18,
+                      ),
+                      isDense: true,
+                      allowCreateNew: false,
+                      emptyMessage: 'Filtrando por texto escrito',
+                      onChanged: (_) => _cargarRegistro(),
+                      onSelected: (_) => _cargarRegistro(),
+                    );
+                    final meseroFilter = ComandaFiltroTextoSelector(
+                      controller: _filtroMeseroController,
+                      opciones: _meserosOpciones,
+                      labelText: 'Mesero',
+                      hintText: 'Filtrar por mesero...',
+                      prefixIcon: const Icon(
+                        Icons.badge_outlined,
+                        color: AppTheme.secondaryCyan,
+                        size: 18,
+                      ),
+                      isDense: true,
+                      allowCreateNew: false,
+                      emptyMessage: 'Filtrando por texto escrito',
+                      onChanged: (_) => _cargarRegistro(),
+                      onSelected: (_) => _cargarRegistro(),
+                    );
+                    final productoFilter = ComandaFiltroTextoSelector(
+                      controller: _filtroProductoController,
+                      opciones: _productosOpciones,
+                      labelText: 'Producto',
+                      hintText: 'Filtrar por producto...',
+                      prefixIcon: const Icon(
+                        Icons.local_drink,
+                        color: AppTheme.primaryAmber,
+                        size: 18,
+                      ),
+                      isDense: true,
+                      allowCreateNew: false,
+                      emptyMessage: 'Filtrando por texto escrito',
+                      onChanged: (_) => _cargarRegistro(),
+                      onSelected: (_) => _cargarRegistro(),
+                    );
+
+                    Widget layout;
+                    if (constraints.maxWidth >= 700) {
+                      layout = Row(
+                        children: [
+                          Expanded(child: clienteFilter),
+                          const SizedBox(width: 8),
+                          Expanded(child: meseroFilter),
+                          const SizedBox(width: 8),
+                          Expanded(child: productoFilter),
+                        ],
+                      );
+                    } else if (constraints.maxWidth >= 460) {
+                      layout = Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: clienteFilter),
+                              const SizedBox(width: 8),
+                              Expanded(child: meseroFilter),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          productoFilter,
+                        ],
+                      );
+                    } else {
+                      layout = Column(
+                        children: [
+                          clienteFilter,
+                          const SizedBox(height: 8),
+                          meseroFilter,
+                          const SizedBox(height: 8),
+                          productoFilter,
+                        ],
+                      );
+                    }
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        layout,
+                        if (_tieneFiltrosActivos)
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton.icon(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.clear_all,
+                                size: 16,
+                                color: AppTheme.textMuted,
+                              ),
+                              label: const Text(
+                                'Limpiar filtros',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: AppTheme.textMuted,
+                                ),
+                              ),
+                              onPressed: _limpiarFiltros,
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
               ],
             ),
           ),
@@ -512,7 +707,7 @@ class _VerRegistroScreenState extends State<VerRegistroScreen> {
                       final ticketNum =
                           cmd.numeroTicket ??
                           cmd.id.substring(0, 8).toUpperCase();
-                      final horaStr = DateFormat('hh:mm a').format(cmd.fecha);
+                      final fechaHoraStr = formatearFechaComanda(cmd);
 
                       return Card(
                         margin: const EdgeInsets.only(bottom: 10),
@@ -561,33 +756,56 @@ class _VerRegistroScreenState extends State<VerRegistroScreen> {
                               ),
                             ],
                           ),
-                          subtitle: Row(
-                            children: [
-                              Text(
-                                ticketNum,
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AppTheme.secondaryCyan,
-                                  fontWeight: FontWeight.w600,
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  ticketNum,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppTheme.secondaryCyan,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '• $horaStr',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AppTheme.textMuted,
+                                Text(
+                                  '• $fechaHoraStr',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppTheme.textMuted,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '• ${cmd.detalles.length} productos',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AppTheme.textMuted,
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.badge_outlined,
+                                      size: 12,
+                                      color: AppTheme.textSecondary,
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      cmd.mesero,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: AppTheme.textSecondary,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ],
+                                Text(
+                                  '• ${cmd.detalles.length} productos',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppTheme.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                           children: [
                             const Divider(height: 1),
@@ -599,26 +817,58 @@ class _VerRegistroScreenState extends State<VerRegistroScreen> {
                                   ...cmd.detalles.map(
                                     (d) => Padding(
                                       padding: const EdgeInsets.symmetric(
-                                        vertical: 3,
+                                        vertical: 4,
                                       ),
                                       child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
                                           Expanded(
-                                            child: Text(
-                                              '${d.cantidad.toStringAsFixed(0)}x  ${d.nombreProducto}',
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                color: AppTheme.textSecondary,
-                                              ),
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  '${formatearCantidadComanda(d.cantidad)}x  ${d.nombreProducto}',
+                                                  style: const TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: AppTheme.textPrimary,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 3),
+                                                Wrap(
+                                                  spacing: 6,
+                                                  runSpacing: 4,
+                                                  crossAxisAlignment:
+                                                      WrapCrossAlignment.center,
+                                                  children: [
+                                                    if (d.categoria
+                                                        .trim()
+                                                        .isNotEmpty)
+                                                      ComandaCategoriaBadge(
+                                                        categoria: d.categoria,
+                                                      ),
+                                                    Text(
+                                                      '\$${d.precioUnitario.toStringAsFixed(2)} c/u',
+                                                      style: const TextStyle(
+                                                        fontSize: 11,
+                                                        color:
+                                                            AppTheme.textMuted,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ],
                                             ),
                                           ),
+                                          const SizedBox(width: 8),
                                           Text(
                                             '\$${d.subtotal.toStringAsFixed(2)}',
                                             style: const TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.bold,
+                                              color: AppTheme.primaryAmber,
                                             ),
                                           ),
                                         ],

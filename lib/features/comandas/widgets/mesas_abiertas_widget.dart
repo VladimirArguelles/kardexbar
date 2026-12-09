@@ -39,26 +39,32 @@ class MesasAbiertasWidget extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.table_restaurant,
-                    color: AppTheme.primaryAmber,
-                    size: 18,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'MESAS / CUENTAS ABIERTAS (${comandasAbiertas.length})',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.table_restaurant,
                       color: AppTheme.primaryAmber,
-                      letterSpacing: 0.8,
+                      size: 18,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'MESAS / CUENTAS ABIERTAS (${comandasAbiertas.length})',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.primaryAmber,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   if (comandaSeleccionada != null)
                     TextButton.icon(
@@ -129,7 +135,7 @@ class MesasAbiertasWidget extends StatelessWidget {
             )
           else
             SizedBox(
-              height: 72,
+              height: 82,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: comandasAbiertas.length,

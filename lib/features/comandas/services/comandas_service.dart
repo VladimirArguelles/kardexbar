@@ -1,9 +1,22 @@
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../../../core/config/supabase_config.dart';
 import '../models/comanda_model.dart';
 
 /// Servicio para la gestión de productos, registro de comandas atómicas e historial
 class ComandasService {
-  final _client = SupabaseConfig.client;
+  final SupabaseClient? _clientOverride;
+
+  ComandasService({SupabaseClient? client}) : _clientOverride = client;
+
+  SupabaseClient get _client => _clientOverride ?? SupabaseConfig.client;
+
+  static String _formatIsoDate(DateTime date) {
+    final year = date.year.toString().padLeft(4, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
+    return '$year-$month-$day';
+  }
 
   /// Obtiene los productos activos del catálogo de barra
   Future<List<ProductoBarra>> getProductosBarra() async {
@@ -53,8 +66,9 @@ class ComandasService {
     required String sedeId,
     required List<Map<String, dynamic>> items,
     String? notas,
+    DateTime? fecha,
   }) async {
-    final payload = {
+    final payload = <String, dynamic>{
       'p_comanda_id': comandaId,
       'p_nombre_cliente': nombreCliente.trim(),
       'p_mesa': mesa.trim(),
@@ -62,6 +76,7 @@ class ComandasService {
       'p_sede_id': sedeId,
       'p_items_json': items,
       'p_notas': notas?.trim(),
+      if (fecha != null) 'p_fecha': _formatIsoDate(fecha),
     };
 
     final result = await _client.rpc(
@@ -123,6 +138,7 @@ class ComandasService {
       id,
       numero_ticket,
       fecha,
+      created_at,
       nombre_cliente,
       cliente,
       sede_id,
@@ -139,9 +155,14 @@ class ComandasService {
         comanda_id,
         producto_barra_id,
         nombre_producto,
+        categoria,
         cantidad,
         precio_unitario,
-        ronda
+        ronda,
+        productos_barra (
+          nombre,
+          categoria
+        )
       )
     ''')
         .eq('estado', 'ABIERTA');
@@ -157,16 +178,18 @@ class ComandasService {
         .toList();
   }
 
-  /// Obtiene el historial de comandas con soporte para doble buscador (Cliente y Producto)
+  /// Obtiene el historial de comandas con soporte para buscadores de Cliente, Producto y Mesero
   Future<List<Comanda>> getHistorialComandas({
     DateTime? fecha,
     String? filtroCliente,
     String? filtroProducto,
+    String? filtroMesero,
   }) async {
     var query = _client.from('comandas').select('''
       id,
       numero_ticket,
       fecha,
+      created_at,
       nombre_cliente,
       cliente,
       sede_id,
@@ -182,33 +205,44 @@ class ComandasService {
         comanda_id,
         producto_barra_id,
         nombre_producto,
+        categoria,
         cantidad,
         precio_unitario,
-        ronda
+        ronda,
+        productos_barra (
+          nombre,
+          categoria
+        )
       ),
       detalle_comandas (
         id,
         comanda_id,
         producto_id,
+        categoria_clasificada,
         cantidad,
         precio_unitario,
         productos (
-          nombre
+          nombre,
+          categoria
         )
       )
     ''');
 
     // Filtro por fecha si se especifica (usando formato YYYY-MM-DD para columna fecha de PostgreSQL)
     if (fecha != null) {
-      final dateStr =
-          '${fecha.year.toString().padLeft(4, '0')}-${fecha.month.toString().padLeft(2, '0')}-${fecha.day.toString().padLeft(2, '0')}';
-      query = query.eq('fecha', dateStr);
+      query = query.eq('fecha', _formatIsoDate(fecha));
     }
 
     // Filtro 1: Buscador por Nombre de Cliente (soporta esquema actual y registros históricos)
     if (filtroCliente != null && filtroCliente.trim().isNotEmpty) {
       final term = filtroCliente.trim().replaceAll(',', ' ');
       query = query.or('nombre_cliente.ilike.%$term%,cliente.ilike.%$term%');
+    }
+
+    // Filtro 2: Buscador por Mesero (case-insensitive)
+    if (filtroMesero != null && filtroMesero.trim().isNotEmpty) {
+      final meseroTerm = filtroMesero.trim().replaceAll(',', ' ');
+      query = query.ilike('mesero', '%$meseroTerm%');
     }
 
     final response = await query
@@ -219,7 +253,7 @@ class ComandasService {
         .map((c) => Comanda.fromJson(c as Map<String, dynamic>))
         .toList();
 
-    // Filtro 2: Buscador por Producto (coincidencia de todas las palabras clave para mayor flexibilidad)
+    // Filtro 3: Buscador por Producto (coincidencia de todas las palabras clave para mayor flexibilidad)
     if (filtroProducto != null && filtroProducto.trim().isNotEmpty) {
       final palabras = filtroProducto
           .trim()
@@ -236,5 +270,46 @@ class ComandasService {
     }
 
     return list;
+  }
+
+  /// Obtiene opciones deduplicadas de clientes y meseros vía RPC `get_comanda_selector_options`.
+  Future<ComandaSelectorOptions> getSelectorOptions() async {
+    final result = await _client.rpc('get_comanda_selector_options');
+    if (result is Map<String, dynamic>) {
+      return ComandaSelectorOptions.fromJson(result);
+    }
+    if (result is Map) {
+      return ComandaSelectorOptions.fromJson(Map<String, dynamic>.from(result));
+    }
+    throw StateError(
+      'Respuesta inesperada de get_comanda_selector_options: ${result.runtimeType}',
+    );
+  }
+
+  /// Consulta `public.perfiles` para el usuario autenticado actual y retorna 'Nombre Apellido' o null.
+  Future<String?> getMeseroUsuarioActual() async {
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null || userId.trim().isEmpty) {
+      return null;
+    }
+
+    final row = await _client
+        .from('perfiles')
+        .select('nombre, apellido, activo')
+        .eq('id', userId)
+        .eq('activo', true)
+        .maybeSingle();
+
+    if (row == null) return null;
+
+    final nombre = (row['nombre']?.toString() ?? '').trim();
+    final apellido = (row['apellido']?.toString() ?? '').trim();
+    final nombreCompleto = [nombre, apellido]
+        .where((part) => part.isNotEmpty)
+        .join(' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    return nombreCompleto.isEmpty ? null : nombreCompleto;
   }
 }

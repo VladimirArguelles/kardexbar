@@ -46,6 +46,7 @@ class ComandaDetalle {
   final String? comandaId;
   final String productoBarraId;
   final String nombreProducto;
+  final String categoria;
   final double cantidad;
   final double precioUnitario;
   final int ronda;
@@ -55,6 +56,7 @@ class ComandaDetalle {
     this.comandaId,
     required this.productoBarraId,
     required this.nombreProducto,
+    this.categoria = '',
     required this.cantidad,
     required this.precioUnitario,
     this.ronda = 1,
@@ -63,16 +65,32 @@ class ComandaDetalle {
   /// Cálculo exacto Cantidad * Precio
   double get subtotal => cantidad * precioUnitario;
 
+  static String? _nonEmptyText(Object? value) {
+    if (value == null) return null;
+    final text = value.toString().trim();
+    return text.isEmpty ? null : text;
+  }
+
+  static String? _extractRelationField(Object? relation, String key) {
+    if (relation is Map) {
+      return _nonEmptyText(relation[key]);
+    }
+    return null;
+  }
+
   factory ComandaDetalle.fromJson(Map<String, dynamic> json) {
-    final productoRel = json['productos'];
-    final nombreRel = productoRel is Map<String, dynamic>
-        ? productoRel['nombre'] as String?
-        : null;
-    final nombreDirecto = json['nombre_producto'] as String?;
-    final nombreProducto =
-        (nombreDirecto != null && nombreDirecto.trim().isNotEmpty)
-        ? nombreDirecto
-        : (nombreRel ?? '');
+    final nombreRel =
+        _extractRelationField(json['productos'], 'nombre') ??
+        _extractRelationField(json['productos_barra'], 'nombre');
+    final nombreDirecto = _nonEmptyText(json['nombre_producto']);
+    final nombreProducto = nombreDirecto ?? nombreRel ?? '';
+
+    final categoria =
+        _nonEmptyText(json['categoria']) ??
+        _extractRelationField(json['productos_barra'], 'categoria') ??
+        _extractRelationField(json['productos'], 'categoria') ??
+        _nonEmptyText(json['categoria_clasificada']) ??
+        '';
 
     return ComandaDetalle(
       id: json['id'] as String?,
@@ -82,6 +100,7 @@ class ComandaDetalle {
           json['producto_id'] as String? ??
           '',
       nombreProducto: nombreProducto,
+      categoria: categoria,
       cantidad: double.tryParse(json['cantidad']?.toString() ?? '1') ?? 1.0,
       precioUnitario:
           double.tryParse(json['precio_unitario']?.toString() ?? '0') ?? 0.0,
@@ -90,11 +109,13 @@ class ComandaDetalle {
   }
 
   Map<String, dynamic> toJson() {
+    final categoriaLimpia = categoria.trim();
     return {
       if (id != null) 'id': id,
       if (comandaId != null) 'comanda_id': comandaId,
       'producto_barra_id': productoBarraId,
       'nombre_producto': nombreProducto,
+      if (categoriaLimpia.isNotEmpty) 'categoria': categoriaLimpia,
       'cantidad': cantidad,
       'precio_unitario': precioUnitario,
       'ronda': ronda,
@@ -107,6 +128,7 @@ class Comanda {
   final String id;
   final String? numeroTicket;
   final DateTime fecha;
+  final DateTime? createdAt;
   final String nombreCliente;
   final String sedeId;
   final double precioTotal;
@@ -122,6 +144,7 @@ class Comanda {
     required this.id,
     this.numeroTicket,
     required this.fecha,
+    this.createdAt,
     required this.nombreCliente,
     required this.sedeId,
     required this.precioTotal,
@@ -148,6 +171,9 @@ class Comanda {
       fecha: json['fecha'] != null
           ? DateTime.tryParse(json['fecha'].toString()) ?? DateTime.now()
           : DateTime.now(),
+      createdAt: json['created_at'] != null
+          ? DateTime.tryParse(json['created_at'].toString())
+          : null,
       nombreCliente:
           json['nombre_cliente'] as String? ??
           json['cliente'] as String? ??
@@ -169,6 +195,33 @@ class Comanda {
       detalles: detallesRaw
           .map((d) => ComandaDetalle.fromJson(d as Map<String, dynamic>))
           .toList(),
+    );
+  }
+}
+
+/// Opciones deduplicadas para los selectores de cliente y mesero en comandas.
+class ComandaSelectorOptions {
+  final List<String> clientes;
+  final List<String> meseros;
+
+  const ComandaSelectorOptions({
+    this.clientes = const [],
+    this.meseros = const [],
+  });
+
+  factory ComandaSelectorOptions.fromJson(Map<String, dynamic> json) {
+    return ComandaSelectorOptions(
+      clientes: _parseOptionsList(json['clientes']),
+      meseros: _parseOptionsList(json['meseros']),
+    );
+  }
+
+  static List<String> _parseOptionsList(Object? raw) {
+    if (raw is! List) return const [];
+    return List<String>.unmodifiable(
+      raw
+          .map((item) => item?.toString().trim() ?? '')
+          .where((item) => item.isNotEmpty),
     );
   }
 }

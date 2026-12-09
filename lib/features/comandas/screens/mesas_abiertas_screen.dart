@@ -6,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/ticket_pos_barra.dart';
 import '../models/comanda_model.dart';
 import '../services/comandas_service.dart';
+import '../widgets/comanda_ui_helpers.dart';
 
 /// Pantalla de Mesas / Cuentas Abiertas inspirada en la arquitectura POS de barra
 /// Permite visualizar todas las órdenes abiertas, ver su detalle en tiempo real,
@@ -13,11 +14,15 @@ import '../services/comandas_service.dart';
 class MesasAbiertasScreen extends StatefulWidget {
   final ValueChanged<Comanda>? onAgregarProductos;
   final VoidCallback? onNuevaComanda;
+  final ComandasService? service;
+  final Future<String> Function()? getSedeId;
 
   const MesasAbiertasScreen({
     super.key,
     this.onAgregarProductos,
     this.onNuevaComanda,
+    this.service,
+    this.getSedeId,
   });
 
   @override
@@ -25,7 +30,7 @@ class MesasAbiertasScreen extends StatefulWidget {
 }
 
 class _MesasAbiertasScreenState extends State<MesasAbiertasScreen> {
-  final _service = ComandasService();
+  late final ComandasService _service = widget.service ?? ComandasService();
   final _filtroController = TextEditingController();
 
   List<Comanda> _mesas = [];
@@ -47,7 +52,8 @@ class _MesasAbiertasScreenState extends State<MesasAbiertasScreen> {
   Future<void> _cargarMesas() async {
     setState(() => _isLoading = true);
     try {
-      final sedeId = await SupabaseConfig.getSedePrincipalId();
+      final sedeId =
+          await (widget.getSedeId ?? SupabaseConfig.getSedePrincipalId)();
       final list = await _service.getComandasAbiertas(sedeId: sedeId);
       if (mounted) {
         setState(() {
@@ -1114,7 +1120,7 @@ class _MesasAbiertasScreenState extends State<MesasAbiertasScreen> {
             ),
           ),
 
-          // 2. Nombre del Cliente y Mesero
+          // 2. Nombre del Cliente, Mesero y Fecha
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Column(
@@ -1128,37 +1134,68 @@ class _MesasAbiertasScreenState extends State<MesasAbiertasScreen> {
                     color: AppTheme.textPrimary,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Row(
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    const Icon(
-                      Icons.badge_outlined,
-                      size: 14,
-                      color: AppTheme.textMuted,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.badge_outlined,
+                          size: 14,
+                          color: AppTheme.textMuted,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          cmd.mesero,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 4),
-                    Text(
-                      cmd.mesero,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondary,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.calendar_today_outlined,
+                          size: 13,
+                          color: AppTheme.textMuted,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          DateFormat('dd/MM/yyyy').format(cmd.fecha),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 12),
-                    const Icon(
-                      Icons.access_time,
-                      size: 14,
-                      color: AppTheme.textMuted,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.access_time,
+                          size: 14,
+                          color: AppTheme.textMuted,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          _tiempoTranscurrido(
+                            resolverHoraComanda(cmd) ?? cmd.fecha,
+                          ),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.textMuted,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 4),
-                    Text(
-                      _tiempoTranscurrido(cmd.fecha),
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textMuted,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 6,
@@ -1192,9 +1229,10 @@ class _MesasAbiertasScreenState extends State<MesasAbiertasScreen> {
                 return Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${d.cantidad.toStringAsFixed(0)}x ',
+                        '${formatearCantidadComanda(d.cantidad)}x ',
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
@@ -1202,16 +1240,39 @@ class _MesasAbiertasScreenState extends State<MesasAbiertasScreen> {
                         ),
                       ),
                       Expanded(
-                        child: Text(
-                          d.nombreProducto.toUpperCase(),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.textSecondary,
-                          ),
-                          overflow: TextOverflow.ellipsis,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              d.nombreProducto.toUpperCase(),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.textSecondary,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (d.categoria.trim().isNotEmpty)
+                                  ComandaCategoriaBadge(categoria: d.categoria),
+                                Text(
+                                  '\$${d.precioUnitario.toStringAsFixed(2)} c/u',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppTheme.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
+                      const SizedBox(width: 8),
                       Text(
                         '\$${d.subtotal.toStringAsFixed(2)}',
                         style: const TextStyle(

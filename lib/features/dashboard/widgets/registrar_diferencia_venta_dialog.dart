@@ -54,8 +54,6 @@ class _RegistrarDiferenciaVentaDialogState
   DashboardService get _service => _serviceInstance ??= DashboardService();
 
   late DateTime _fecha;
-  final TextEditingController _filtroProductoController =
-      TextEditingController();
   final TextEditingController _precioController = TextEditingController();
   final TextEditingController _cantBarraController = TextEditingController(
     text: '1',
@@ -123,14 +121,11 @@ class _RegistrarDiferenciaVentaDialogState
     _precioController.addListener(_recalcularPreview);
     _cantBarraController.addListener(_recalcularPreview);
     _cantCajaController.addListener(_recalcularPreview);
-    _filtroProductoController.addListener(_recalcularPreview);
-
     _cargarProductos();
   }
 
   @override
   void dispose() {
-    _filtroProductoController.dispose();
     _precioController.dispose();
     _cantBarraController.dispose();
     _cantCajaController.dispose();
@@ -477,12 +472,9 @@ class _RegistrarDiferenciaVentaDialogState
       );
     }
 
-    final filtro = _filtroProductoController.text.trim().toLowerCase();
-    final productosVisibles = _productosOrdenados.where((p) {
-      if (filtro.isEmpty) return true;
-      return p.nombre.toLowerCase().contains(filtro) ||
-          p.categoria.toLowerCase().contains(filtro);
-    }).toList();
+    final productosVisibles = List<ProductoCatalogoItem>.from(
+      _productosOrdenados,
+    );
 
     if (_productoSeleccionado != null &&
         !productosVisibles.any((p) => p.id == _productoSeleccionado!.id)) {
@@ -571,25 +563,6 @@ class _RegistrarDiferenciaVentaDialogState
               ),
             ),
             const SizedBox(height: 12),
-            // Buscador rápido opcional del catálogo
-            TextField(
-              controller: _filtroProductoController,
-              enabled: !_isSaving,
-              decoration: InputDecoration(
-                labelText: 'Buscar producto (opcional)',
-                hintText: 'Filtrar por nombre o categoría...',
-                isDense: true,
-                prefixIcon: const Icon(Icons.search, size: 18),
-                suffixIcon: filtro.isNotEmpty
-                    ? IconButton(
-                        tooltip: 'Limpiar búsqueda',
-                        icon: const Icon(Icons.clear, size: 16),
-                        onPressed: () => _filtroProductoController.clear(),
-                      )
-                    : null,
-              ),
-            ),
-            const SizedBox(height: 10),
             // Selector de producto
             DropdownButtonFormField<ProductoCatalogoItem>(
               initialValue: _productoSeleccionado,

@@ -394,6 +394,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Registrar Venta / Diferencia'), findsOneWidget);
+        expect(find.text('Buscar producto (opcional)'), findsNothing);
 
         // Validar sin producto seleccionado
         await tester.tap(find.text('Guardar diferencia'));

@@ -4,7 +4,7 @@ import 'package:intl/intl.dart';
 import '../../../core/config/supabase_config.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/export_print_widget.dart';
-import '../../inventario/models/insumo_model.dart';
+import '../../inventario/models/consumo_producto_barra_model.dart';
 import '../../inventario/models/kardex_movimiento_model.dart';
 import '../../inventario/services/inventario_service.dart';
 
@@ -27,21 +27,30 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
   // 'CONSUMO_DUENO' o 'CONSUMO_TRABAJADOR'
   String _tipoSeleccionado = 'CONSUMO_DUENO';
 
-  List<InsumoInventario> _insumos = [];
-  InsumoInventario? _insumoSeleccionado;
+  List<ProductoBarraConsumo> _productos = [];
+  ProductoBarraConsumo? _productoSeleccionado;
   List<KardexMovimiento> _historialConsumos = [];
+  List<ConsumoInternoProducto> _historialProductos = [];
   bool _isLoading = true;
   bool _isSaving = false;
+
+  final NumberFormat _currencyFormat = NumberFormat.currency(
+    locale: 'en_US',
+    symbol: '\$',
+    decimalDigits: 2,
+  );
 
   @override
   void initState() {
     super.initState();
     _beneficiarioController.text = 'Dueño / Administración';
+    _cantidadController.addListener(_recalcularMonto);
     _cargarDatos();
   }
 
   @override
   void dispose() {
+    _cantidadController.removeListener(_recalcularMonto);
     _cantidadController.dispose();
     _beneficiarioController.dispose();
     _motivoController.dispose();
@@ -52,24 +61,53 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
     setState(() => _isLoading = true);
     try {
       final sedeId = await SupabaseConfig.getSedePrincipalId();
-      final insumos = await _service.getStockSede(sedeId);
-      final movs = await _service.getMovimientosKardex(
+      final productos = await _service.getProductosBarraConsumo(sedeId: sedeId);
+      final consumosProductos = await _service.getConsumosInternosProductos(
         sedeId: sedeId,
+      );
+      final consumosDueno = await _service.getMovimientosKardex(
+        sedeId: sedeId,
+        tipoMovimiento: 'CONSUMO_DUENO',
+        limit: 30,
+      );
+      final consumosTrabajadores = await _service.getMovimientosKardex(
+        sedeId: sedeId,
+        tipoMovimiento: 'CONSUMO_TRABAJADOR',
         limit: 30,
       );
 
+      final movs = [...consumosDueno, ...consumosTrabajadores];
+      final idsConsumosProductos = consumosProductos.map((c) => c.id).toSet();
       final consumos = movs.where((m) {
-        return m.tipoMovimiento == 'CONSUMO_DUENO' ||
-            m.tipoMovimiento == 'CONSUMO_TRABAJADOR';
+        return (m.tipoMovimiento == 'CONSUMO_DUENO' ||
+                m.tipoMovimiento == 'CONSUMO_TRABAJADOR') &&
+            !idsConsumosProductos.contains(m.referenciaId);
       }).toList();
+      ProductoBarraConsumo? productoSeleccionado;
+      for (final producto in productos) {
+        if (producto.id == _productoSeleccionado?.id &&
+            producto.puedeConsumirse) {
+          productoSeleccionado = producto;
+          break;
+        }
+      }
+      if (productoSeleccionado == null) {
+        for (final producto in productos) {
+          if (producto.puedeConsumirse) {
+            productoSeleccionado = producto;
+            break;
+          }
+        }
+      }
 
       if (mounted) {
         setState(() {
-          _insumos = insumos;
-          if (_insumos.isNotEmpty && _insumoSeleccionado == null) {
-            _insumoSeleccionado = _insumos.first;
-          }
+          _productos = productos;
+          _productoSeleccionado =
+              productoSeleccionado ??
+              (productos.isNotEmpty ? productos.first : null);
           _historialConsumos = consumos;
+          _historialProductos = consumosProductos;
           _isLoading = false;
         });
       }
@@ -86,28 +124,74 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
     }
   }
 
-  double get _totalConsumoDueno => _historialConsumos
-      .where((c) => c.tipoMovimiento == 'CONSUMO_DUENO')
-      .fold(0.0, (acc, c) => acc + c.cantidad);
+  double _montoMovimiento(KardexMovimiento movimiento) =>
+      (movimiento.insumoCostoUnitario ?? 0) * movimiento.cantidad;
 
-  double get _totalConsumoTrabajadores => _historialConsumos
-      .where((c) => c.tipoMovimiento == 'CONSUMO_TRABAJADOR')
-      .fold(0.0, (acc, c) => acc + c.cantidad);
+  double _totalMontoConsumo(String tipo) {
+    return _historialProductos
+        .where((c) => c.tipo == tipo)
+        .fold(0.0, (acc, c) => acc + c.montoTotal);
+  }
+
+  double get _totalConsumoDueno => _totalMontoConsumo('CONSUMO_DUENO');
+
+  double get _totalConsumoTrabajadores =>
+      _totalMontoConsumo('CONSUMO_TRABAJADOR');
+
+  List<_ConsumoHistorialItem> get _consumosHistorial {
+    final consumos = <_ConsumoHistorialItem>[
+      for (final c in _historialProductos)
+        _ConsumoHistorialItem(
+          fecha: c.fecha,
+          tipo: c.tipo,
+          producto: c.nombreProducto,
+          cantidad: c.cantidad,
+          monto: c.montoTotal,
+          beneficiario: [
+            c.beneficiario,
+            c.motivo,
+          ].whereType<String>().where((s) => s.isNotEmpty).join(' • '),
+        ),
+      for (final c in _historialConsumos)
+        _ConsumoHistorialItem(
+          fecha: c.fecha,
+          tipo: c.tipoMovimiento,
+          producto: c.insumoNombre ?? 'Insumo',
+          cantidad: c.cantidad,
+          monto: _montoMovimiento(c),
+          beneficiario: c.beneficiarioOMotivo ?? '',
+        ),
+    ];
+    consumos.sort((a, b) => b.fecha.compareTo(a.fecha));
+    return consumos;
+  }
+
+  double get _montoConsumoActual {
+    final cantidad =
+        double.tryParse(_cantidadController.text.replaceAll(',', '.')) ?? 0;
+    return (_productoSeleccionado?.precioVenta ?? 0) * cantidad;
+  }
+
+  void _recalcularMonto() {
+    if (mounted) setState(() {});
+  }
 
   Future<void> _guardarConsumoInterno() async {
-    if (!_formKey.currentState!.validate() || _insumoSeleccionado == null) {
+    if (!_formKey.currentState!.validate() || _productoSeleccionado == null) {
       return;
     }
 
     setState(() => _isSaving = true);
     try {
       final sedeId = await SupabaseConfig.getSedePrincipalId();
-      final cantidad = double.parse(_cantidadController.text);
+      final cantidad = double.parse(
+        _cantidadController.text.replaceAll(',', '.'),
+      );
       final beneficiario = _beneficiarioController.text.trim();
       final motivo = _motivoController.text.trim();
 
-      await _service.registrarConsumoInterno(
-        insumoId: _insumoSeleccionado!.id,
+      await _service.registrarConsumoProductoBarra(
+        productoBarraId: _productoSeleccionado!.id,
         sedeId: sedeId,
         cantidad: cantidad,
         tipo: _tipoSeleccionado,
@@ -126,7 +210,7 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
         );
         _cantidadController.clear();
         _motivoController.clear();
-        _cargarDatos();
+        await _cargarDatos();
       }
     } catch (e) {
       if (mounted) {
@@ -145,13 +229,14 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
   }
 
   void _exportarReporteConsumos() {
-    final filas = _historialConsumos.map((c) {
+    final filas = _consumosHistorial.map((c) {
       return [
         DateFormat('dd/MM/yyyy HH:mm').format(c.fecha),
-        c.tipoMovimiento == 'CONSUMO_DUENO' ? 'DUEÑO' : 'TRABAJADOR',
-        c.insumoNombre ?? 'Insumo',
+        c.tipo == 'CONSUMO_DUENO' ? 'DUEÑO' : 'TRABAJADOR',
+        c.producto,
         c.cantidad.toStringAsFixed(1),
-        c.beneficiarioOMotivo ?? '',
+        _currencyFormat.format(c.monto),
+        c.beneficiario,
       ];
     }).toList();
 
@@ -159,19 +244,21 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
       context,
       data: ReporteExportData(
         titulo: 'Reporte de Consumo Interno',
-        subtitulo: 'Auditoría de Cortesías y Consumos',
+        subtitulo: 'Nuevos registros a precio de venta; consumos anteriores a costo de insumo',
         fecha: DateTime.now(),
         resumenKpis: {
-          'Consumo Dueño': '${_totalConsumoDueno.toStringAsFixed(1)} unid',
-          'Consumo Trabajadores':
-              '${_totalConsumoTrabajadores.toStringAsFixed(1)} unid',
-          'Total Registros': '${_historialConsumos.length}',
+          'Consumo Dueño': _currencyFormat.format(_totalConsumoDueno),
+          'Consumo Trabajadores': _currencyFormat.format(
+            _totalConsumoTrabajadores,
+          ),
+          'Total Registros': '${_consumosHistorial.length}',
         },
         columnasTabla: [
           'Fecha / Hora',
           'Tipo',
-          'Insumo',
+          'Producto / Insumo',
           'Cantidad',
+          'Monto consumido',
           'Beneficiario / Detalle',
         ],
         filasTabla: filas,
@@ -194,7 +281,7 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
           IconButton(
             icon: const Icon(Icons.print_outlined),
             tooltip: 'Exportar reporte de consumos',
-            onPressed: _historialConsumos.isEmpty
+            onPressed: _consumosHistorial.isEmpty
                 ? null
                 : _exportarReporteConsumos,
           ),
@@ -242,16 +329,20 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                               ],
                             ),
                             const SizedBox(height: 8),
-                            Text(
-                              _totalConsumoDueno.toStringAsFixed(1),
-                              style: const TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.bold,
-                                color: AppTheme.textPrimary,
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                _currencyFormat.format(_totalConsumoDueno),
+                                style: const TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppTheme.textPrimary,
+                                ),
                               ),
                             ),
                             const Text(
-                              'Rebaja inventario • No altera ingresos',
+                              'Precio de venta registrado',
                               style: TextStyle(
                                 fontSize: 10,
                                 color: AppTheme.textMuted,
@@ -296,16 +387,22 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                               ],
                             ),
                             const SizedBox(height: 8),
-                            Text(
-                              _totalConsumoTrabajadores.toStringAsFixed(1),
-                              style: const TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.bold,
-                                color: AppTheme.textPrimary,
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                _currencyFormat.format(
+                                  _totalConsumoTrabajadores,
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppTheme.textPrimary,
+                                ),
                               ),
                             ),
                             const Text(
-                              'Rebaja inventario • Suma a ingresos',
+                              'Precio de venta registrado',
                               style: TextStyle(
                                 fontSize: 10,
                                 color: AppTheme.secondaryCyan,
@@ -368,29 +465,75 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                           ),
                           const SizedBox(height: 16),
 
-                          // Selector Insumo (con isExpanded y elipsis anti-desborde)
-                          DropdownButtonFormField<InsumoInventario>(
-                            initialValue: _insumoSeleccionado,
+                          // Selector de productos de las categorías de barra
+                          DropdownButtonFormField<ProductoBarraConsumo>(
+                            initialValue: _productoSeleccionado,
                             isExpanded: true,
                             decoration: const InputDecoration(
-                              labelText: 'Insumo / Bebida a Consumir *',
+                              labelText: 'Producto / Bebida a Consumir *',
                               prefixIcon: Icon(
                                 Icons.local_bar,
                                 color: AppTheme.primaryAmber,
                               ),
+                              helperText: 'Los productos sin receta o equivalencia aparecen deshabilitados.',
                             ),
-                            items: _insumos.map((i) {
+                            items: _productos.map((producto) {
                               return DropdownMenuItem(
-                                value: i,
-                                child: Text(
-                                  '${i.nombre} (Stock: ${i.stockActual.toStringAsFixed(1)} ${i.unidadMedida})',
-                                  overflow: TextOverflow.ellipsis,
+                                value: producto,
+                                enabled: producto.puedeConsumirse,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      producto.nombre,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    Text(
+                                      producto.puedeConsumirse
+                                          ? '${producto.categoria} • ${_currencyFormat.format(producto.precioVenta)}'
+                                          : '${producto.categoria} • Sin receta/equivalencia para esta sede',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: AppTheme.textMuted,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               );
                             }).toList(),
                             onChanged: (val) =>
-                                setState(() => _insumoSeleccionado = val),
+                                setState(() => _productoSeleccionado = val),
+                            validator: (value) =>
+                                value == null || !value.puedeConsumirse
+                                ? 'Selecciona un producto con receta o equivalencia'
+                                : null,
                           ),
+                          if (_productos.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 6),
+                              child: Text(
+                                'No hay productos activos en las categorías permitidas.',
+                                style: TextStyle(
+                                  color: AppTheme.textMuted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            )
+                          else if (!_productos.any(
+                            (producto) => producto.puedeConsumirse,
+                          ))
+                            const Padding(
+                              padding: EdgeInsets.only(top: 6),
+                              child: Text(
+                                'No hay productos con receta o equivalencia para esta sede.',
+                                style: TextStyle(
+                                  color: AppTheme.errorCoral,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
                           const SizedBox(height: 14),
 
                           // Cantidad y Beneficiario adaptativo anti-desborde
@@ -407,8 +550,7 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                                   decoration: InputDecoration(
                                     labelText: 'Cant. *',
                                     hintText: 'Ej. 1',
-                                    suffixText:
-                                        _insumoSeleccionado?.unidadMedida ?? '',
+                                    suffixText: 'unid.',
                                     prefixIcon: const Icon(
                                       Icons.calculate,
                                       color: AppTheme.secondaryCyan,
@@ -419,8 +561,16 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                                     if (val == null || val.trim().isEmpty) {
                                       return 'Requerido';
                                     }
-                                    final num? n = num.tryParse(val);
-                                    if (n == null || n <= 0) return '> 0';
+                                    final double? n = double.tryParse(
+                                      val.trim().replaceAll(',', '.'),
+                                    );
+                                    if (n == null || !n.isFinite || n <= 0) {
+                                      return '> 0';
+                                    }
+                                    if (n !=
+                                        double.parse(n.toStringAsFixed(2))) {
+                                      return 'Máximo 2 decimales';
+                                    }
                                     return null;
                                   },
                                 ),
@@ -454,6 +604,43 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                                 ),
                               ),
                             ],
+                          ),
+                          const SizedBox(height: 14),
+
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.surface,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: AppTheme.primaryAmber.withValues(
+                                  alpha: 0.45,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'Monto consumido',
+                                  style: TextStyle(
+                                    color: AppTheme.textSecondary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  _currencyFormat.format(_montoConsumoActual),
+                                  style: const TextStyle(
+                                    color: AppTheme.primaryAmber,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 14),
 
@@ -522,7 +709,7 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                 ),
                 const SizedBox(height: 10),
 
-                if (_historialConsumos.isEmpty)
+                if (_consumosHistorial.isEmpty)
                   const Card(
                     child: Padding(
                       padding: EdgeInsets.all(24.0),
@@ -535,8 +722,8 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                     ),
                   )
                 else
-                  ..._historialConsumos.map((c) {
-                    final esDueno = c.tipoMovimiento == 'CONSUMO_DUENO';
+                  ..._consumosHistorial.map((c) {
+                    final esDueno = c.tipo == 'CONSUMO_DUENO';
                     final colorBadge = esDueno
                         ? AppTheme.primaryAmber
                         : AppTheme.secondaryCyan;
@@ -553,21 +740,21 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                           ),
                         ),
                         title: Text(
-                          c.insumoNombre ?? 'Insumo',
+                          c.producto,
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 14,
                           ),
                         ),
                         subtitle: Text(
-                          '${DateFormat('dd/MM/yyyy HH:mm').format(c.fecha)}  •  ${c.beneficiarioOMotivo ?? ''}',
+                          '${DateFormat('dd/MM/yyyy HH:mm').format(c.fecha)}  •  ${c.beneficiario}',
                           style: const TextStyle(
                             fontSize: 11,
                             color: AppTheme.textMuted,
                           ),
                         ),
                         trailing: Text(
-                          '-${c.cantidad.toStringAsFixed(1)}',
+                          _currencyFormat.format(c.monto),
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.bold,
@@ -581,4 +768,22 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
             ),
     );
   }
+}
+
+class _ConsumoHistorialItem {
+  final DateTime fecha;
+  final String tipo;
+  final String producto;
+  final double cantidad;
+  final double monto;
+  final String beneficiario;
+
+  const _ConsumoHistorialItem({
+    required this.fecha,
+    required this.tipo,
+    required this.producto,
+    required this.cantidad,
+    required this.monto,
+    required this.beneficiario,
+  });
 }

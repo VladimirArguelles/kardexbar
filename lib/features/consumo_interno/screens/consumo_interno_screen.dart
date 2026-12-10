@@ -1,12 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
-import '../../../core/config/supabase_config.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/export_print_widget.dart';
-import '../../inventario/models/consumo_producto_barra_model.dart';
-import '../../inventario/models/kardex_movimiento_model.dart';
-import '../../inventario/services/inventario_service.dart';
+import '../models/consumo_interno_model.dart';
+import '../services/consumo_interno_service.dart';
 
 /// Pantalla para el registro diferenciado de Consumo Interno: Dueño vs Trabajadores
 class ConsumoInternoScreen extends StatefulWidget {
@@ -18,19 +16,20 @@ class ConsumoInternoScreen extends StatefulWidget {
 
 class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _service = InventarioService();
+  final _service = ConsumoInternoService();
 
   final _cantidadController = TextEditingController();
   final _beneficiarioController = TextEditingController();
   final _motivoController = TextEditingController();
 
-  // 'CONSUMO_DUENO' o 'CONSUMO_TRABAJADOR'
-  String _tipoSeleccionado = 'CONSUMO_DUENO';
+  String _tipoSeleccionado = 'DUENO';
 
-  List<ProductoBarraConsumo> _productos = [];
-  ProductoBarraConsumo? _productoSeleccionado;
-  List<KardexMovimiento> _historialConsumos = [];
-  List<ConsumoInternoProducto> _historialProductos = [];
+  List<ProductoConsumoInterno> _productos = [];
+  ProductoConsumoInterno? _productoSeleccionado;
+  List<ConsumoInternoHistorialItem> _historialConsumos = [];
+  double _totalConsumoDueno = 0;
+  double _totalConsumoTrabajadores = 0;
+  String? _loadError;
   bool _isLoading = true;
   bool _isSaving = false;
 
@@ -58,62 +57,38 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
   }
 
   Future<void> _cargarDatos() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
     try {
-      final sedeId = await SupabaseConfig.getSedePrincipalId();
-      final productos = await _service.getProductosBarraConsumo(sedeId: sedeId);
-      final consumosProductos = await _service.getConsumosInternosProductos(
-        sedeId: sedeId,
-      );
-      final consumosDueno = await _service.getMovimientosKardex(
-        sedeId: sedeId,
-        tipoMovimiento: 'CONSUMO_DUENO',
-        limit: 30,
-      );
-      final consumosTrabajadores = await _service.getMovimientosKardex(
-        sedeId: sedeId,
-        tipoMovimiento: 'CONSUMO_TRABAJADOR',
-        limit: 30,
-      );
-
-      final movs = [...consumosDueno, ...consumosTrabajadores];
-      final idsConsumosProductos = consumosProductos.map((c) => c.id).toSet();
-      final consumos = movs.where((m) {
-        return (m.tipoMovimiento == 'CONSUMO_DUENO' ||
-                m.tipoMovimiento == 'CONSUMO_TRABAJADOR') &&
-            !idsConsumosProductos.contains(m.referenciaId);
-      }).toList();
-      ProductoBarraConsumo? productoSeleccionado;
+      final productos = await _service.getProductosCatalogo();
+      final resumen = await _service.getResumen();
+      ProductoConsumoInterno? productoSeleccionado;
       for (final producto in productos) {
-        if (producto.id == _productoSeleccionado?.id &&
-            producto.puedeConsumirse) {
+        if (producto.id == _productoSeleccionado?.id) {
           productoSeleccionado = producto;
           break;
         }
       }
-      if (productoSeleccionado == null) {
-        for (final producto in productos) {
-          if (producto.puedeConsumirse) {
-            productoSeleccionado = producto;
-            break;
-          }
-        }
-      }
+      productoSeleccionado ??= productos.isEmpty ? null : productos.first;
 
       if (mounted) {
         setState(() {
           _productos = productos;
-          _productoSeleccionado =
-              productoSeleccionado ??
-              (productos.isNotEmpty ? productos.first : null);
-          _historialConsumos = consumos;
-          _historialProductos = consumosProductos;
+          _productoSeleccionado = productoSeleccionado;
+          _historialConsumos = resumen.historial;
+          _totalConsumoDueno = resumen.totalDueno;
+          _totalConsumoTrabajadores = resumen.totalTrabajadores;
           _isLoading = false;
         });
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _isLoading = false);
+        setState(() {
+          _loadError = e.toString();
+          _isLoading = false;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Error al cargar datos: $e'),
@@ -124,52 +99,10 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
     }
   }
 
-  double _montoMovimiento(KardexMovimiento movimiento) =>
-      (movimiento.insumoCostoUnitario ?? 0) * movimiento.cantidad;
-
-  double _totalMontoConsumo(String tipo) {
-    return _historialProductos
-        .where((c) => c.tipo == tipo)
-        .fold(0.0, (acc, c) => acc + c.montoTotal);
-  }
-
-  double get _totalConsumoDueno => _totalMontoConsumo('CONSUMO_DUENO');
-
-  double get _totalConsumoTrabajadores =>
-      _totalMontoConsumo('CONSUMO_TRABAJADOR');
-
-  List<_ConsumoHistorialItem> get _consumosHistorial {
-    final consumos = <_ConsumoHistorialItem>[
-      for (final c in _historialProductos)
-        _ConsumoHistorialItem(
-          fecha: c.fecha,
-          tipo: c.tipo,
-          producto: c.nombreProducto,
-          cantidad: c.cantidad,
-          monto: c.montoTotal,
-          beneficiario: [
-            c.beneficiario,
-            c.motivo,
-          ].whereType<String>().where((s) => s.isNotEmpty).join(' • '),
-        ),
-      for (final c in _historialConsumos)
-        _ConsumoHistorialItem(
-          fecha: c.fecha,
-          tipo: c.tipoMovimiento,
-          producto: c.insumoNombre ?? 'Insumo',
-          cantidad: c.cantidad,
-          monto: _montoMovimiento(c),
-          beneficiario: c.beneficiarioOMotivo ?? '',
-        ),
-    ];
-    consumos.sort((a, b) => b.fecha.compareTo(a.fecha));
-    return consumos;
-  }
-
   double get _montoConsumoActual {
     final cantidad =
         double.tryParse(_cantidadController.text.replaceAll(',', '.')) ?? 0;
-    return (_productoSeleccionado?.precioVenta ?? 0) * cantidad;
+    return (_productoSeleccionado?.precio ?? 0) * cantidad;
   }
 
   void _recalcularMonto() {
@@ -183,27 +116,26 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
 
     setState(() => _isSaving = true);
     try {
-      final sedeId = await SupabaseConfig.getSedePrincipalId();
       final cantidad = double.parse(
         _cantidadController.text.replaceAll(',', '.'),
       );
       final beneficiario = _beneficiarioController.text.trim();
       final motivo = _motivoController.text.trim();
 
-      await _service.registrarConsumoProductoBarra(
-        productoBarraId: _productoSeleccionado!.id,
-        sedeId: sedeId,
+      await _service.registrarConsumo(
+        tipoConsumo: _tipoSeleccionado,
+        responsable: beneficiario,
+        productoId: _productoSeleccionado!.id,
         cantidad: cantidad,
-        tipo: _tipoSeleccionado,
-        beneficiario: beneficiario,
-        motivo: motivo.isEmpty ? null : motivo,
+        fecha: DateFormat('yyyy-MM-dd').format(DateTime.now()),
+        observaciones: motivo.isEmpty ? null : motivo,
       );
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              '¡Consumo registrado exitosamente (${_tipoSeleccionado == 'CONSUMO_DUENO' ? 'Dueño' : 'Trabajador'})!',
+              '¡Consumo registrado exitosamente (${_tipoSeleccionado == 'DUENO' ? 'Dueño' : 'Trabajadores'})!',
             ),
             backgroundColor: AppTheme.successMint,
           ),
@@ -229,10 +161,10 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
   }
 
   void _exportarReporteConsumos() {
-    final filas = _consumosHistorial.map((c) {
+    final filas = _historialConsumos.map((c) {
       return [
         DateFormat('dd/MM/yyyy HH:mm').format(c.fecha),
-        c.tipo == 'CONSUMO_DUENO' ? 'DUEÑO' : 'TRABAJADOR',
+        c.tipo == 'DUENO' ? 'DUEÑO' : 'TRABAJADORES',
         c.producto,
         c.cantidad.toStringAsFixed(1),
         _currencyFormat.format(c.monto),
@@ -244,14 +176,14 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
       context,
       data: ReporteExportData(
         titulo: 'Reporte de Consumo Interno',
-        subtitulo: 'Nuevos registros a precio de venta; consumos anteriores a costo de insumo',
+        subtitulo: 'Montos de venta registrados en el detalle de las comandas',
         fecha: DateTime.now(),
         resumenKpis: {
           'Consumo Dueño': _currencyFormat.format(_totalConsumoDueno),
           'Consumo Trabajadores': _currencyFormat.format(
             _totalConsumoTrabajadores,
           ),
-          'Total Registros': '${_consumosHistorial.length}',
+          'Total Registros': '${_historialConsumos.length}',
         },
         columnasTabla: [
           'Fecha / Hora',
@@ -281,7 +213,7 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
           IconButton(
             icon: const Icon(Icons.print_outlined),
             tooltip: 'Exportar reporte de consumos',
-            onPressed: _consumosHistorial.isEmpty
+            onPressed: _historialConsumos.isEmpty
                 ? null
                 : _exportarReporteConsumos,
           ),
@@ -440,12 +372,12 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                           SegmentedButton<String>(
                             segments: const [
                               ButtonSegment(
-                                value: 'CONSUMO_DUENO',
+                                value: 'DUENO',
                                 label: Text('Consumo Dueño'),
                                 icon: Icon(Icons.star_outline),
                               ),
                               ButtonSegment(
-                                value: 'CONSUMO_TRABAJADOR',
+                                value: 'TRABAJADORES',
                                 label: Text('Trabajadores'),
                                 icon: Icon(Icons.badge_outlined),
                               ),
@@ -454,7 +386,7 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                             onSelectionChanged: (set) {
                               setState(() {
                                 _tipoSeleccionado = set.first;
-                                if (_tipoSeleccionado == 'CONSUMO_DUENO') {
+                                if (_tipoSeleccionado == 'DUENO') {
                                   _beneficiarioController.text =
                                       'Dueño / Administración';
                                 } else {
@@ -466,7 +398,7 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                           const SizedBox(height: 16),
 
                           // Selector de productos de las categorías de barra
-                          DropdownButtonFormField<ProductoBarraConsumo>(
+                          DropdownButtonFormField<ProductoConsumoInterno>(
                             initialValue: _productoSeleccionado,
                             isExpanded: true,
                             decoration: const InputDecoration(
@@ -475,12 +407,10 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                                 Icons.local_bar,
                                 color: AppTheme.primaryAmber,
                               ),
-                              helperText: 'Los productos sin receta o equivalencia aparecen deshabilitados.',
                             ),
                             items: _productos.map((producto) {
                               return DropdownMenuItem(
                                 value: producto,
-                                enabled: producto.puedeConsumirse,
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   mainAxisSize: MainAxisSize.min,
@@ -490,9 +420,7 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                     Text(
-                                      producto.puedeConsumirse
-                                          ? '${producto.categoria} • ${_currencyFormat.format(producto.precioVenta)}'
-                                          : '${producto.categoria} • Sin receta/equivalencia para esta sede',
+                                      '${producto.categoria} • ${_currencyFormat.format(producto.precio)}',
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
                                         fontSize: 11,
@@ -505,31 +433,19 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                             }).toList(),
                             onChanged: (val) =>
                                 setState(() => _productoSeleccionado = val),
-                            validator: (value) =>
-                                value == null || !value.puedeConsumirse
-                                ? 'Selecciona un producto con receta o equivalencia'
+                            validator: (value) => value == null
+                                ? 'Selecciona un producto con ruta de inventario'
+                                : !value.tieneRutaInventario
+                                ? 'El producto no tiene ruta de inventario configurada'
                                 : null,
                           ),
                           if (_productos.isEmpty)
                             const Padding(
                               padding: EdgeInsets.only(top: 6),
                               child: Text(
-                                'No hay productos activos en las categorías permitidas.',
+                                'No hay productos activos con receta o descuento de inventario configurado.',
                                 style: TextStyle(
                                   color: AppTheme.textMuted,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            )
-                          else if (!_productos.any(
-                            (producto) => producto.puedeConsumirse,
-                          ))
-                            const Padding(
-                              padding: EdgeInsets.only(top: 6),
-                              child: Text(
-                                'No hay productos con receta o equivalencia para esta sede.',
-                                style: TextStyle(
-                                  color: AppTheme.errorCoral,
                                   fontSize: 12,
                                 ),
                               ),
@@ -581,12 +497,10 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                                 child: TextFormField(
                                   controller: _beneficiarioController,
                                   decoration: InputDecoration(
-                                    labelText:
-                                        _tipoSeleccionado == 'CONSUMO_DUENO'
+                                    labelText: _tipoSeleccionado == 'DUENO'
                                         ? 'Dueño / Mesa *'
                                         : 'Trabajador *',
-                                    hintText:
-                                        _tipoSeleccionado == 'CONSUMO_DUENO'
+                                    hintText: _tipoSeleccionado == 'DUENO'
                                         ? 'Ej. Administración'
                                         : 'Ej. Bartender / Seguridad',
                                     prefixIcon: const Icon(
@@ -662,8 +576,7 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                           // Botón de Envío
                           ElevatedButton.icon(
                             style: ElevatedButton.styleFrom(
-                              backgroundColor:
-                                  _tipoSeleccionado == 'CONSUMO_DUENO'
+                              backgroundColor: _tipoSeleccionado == 'DUENO'
                                   ? AppTheme.primaryAmber
                                   : AppTheme.secondaryCyan,
                               foregroundColor: AppTheme.background,
@@ -709,7 +622,26 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                 ),
                 const SizedBox(height: 10),
 
-                if (_consumosHistorial.isEmpty)
+                if (_loadError != null)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        children: [
+                          Text(
+                            'No se pudo cargar el historial: $_loadError',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: AppTheme.errorCoral),
+                          ),
+                          TextButton(
+                            onPressed: _cargarDatos,
+                            child: const Text('Reintentar'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (_historialConsumos.isEmpty)
                   const Card(
                     child: Padding(
                       padding: EdgeInsets.all(24.0),
@@ -722,8 +654,8 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                     ),
                   )
                 else
-                  ..._consumosHistorial.map((c) {
-                    final esDueno = c.tipo == 'CONSUMO_DUENO';
+                  ..._historialConsumos.map((c) {
+                    final esDueno = c.tipo == 'DUENO';
                     final colorBadge = esDueno
                         ? AppTheme.primaryAmber
                         : AppTheme.secondaryCyan;
@@ -747,7 +679,7 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                           ),
                         ),
                         subtitle: Text(
-                          '${DateFormat('dd/MM/yyyy HH:mm').format(c.fecha)}  •  ${c.beneficiario}',
+                          '${DateFormat('dd/MM/yyyy HH:mm').format(c.fecha)}  •  ${c.beneficiario}  •  ${c.cantidad} unid.',
                           style: const TextStyle(
                             fontSize: 11,
                             color: AppTheme.textMuted,
@@ -768,22 +700,4 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
             ),
     );
   }
-}
-
-class _ConsumoHistorialItem {
-  final DateTime fecha;
-  final String tipo;
-  final String producto;
-  final double cantidad;
-  final double monto;
-  final String beneficiario;
-
-  const _ConsumoHistorialItem({
-    required this.fecha,
-    required this.tipo,
-    required this.producto,
-    required this.cantidad,
-    required this.monto,
-    required this.beneficiario,
-  });
 }

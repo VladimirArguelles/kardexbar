@@ -3,7 +3,6 @@ import 'package:intl/date_symbol_data_local.dart';
 
 import 'core/config/supabase_config.dart';
 import 'core/theme/app_theme.dart';
-import 'features/auth/bartender_login_screen.dart';
 import 'features/auth/boot_screen.dart';
 import 'features/cierre_reportes/screens/cierre_turno_screen.dart';
 import 'features/comandas/models/comanda_model.dart';
@@ -48,28 +47,9 @@ class KardexBarApp extends StatelessWidget {
       theme: AppTheme.darkTheme,
       home: Builder(
         builder: (context) => BootScreen(
-          onFinished: () {
-            final session = SupabaseConfig.currentSession;
-            if (session != null) {
-              Navigator.of(context).pushReplacement(
-                MaterialPageRoute(builder: (_) => const MainBarLayoutScreen()),
-              );
-            } else {
-              Navigator.of(context).pushReplacement(
-                MaterialPageRoute(
-                  builder: (loginContext) => BartenderLoginScreen(
-                    onLoginSuccess: () {
-                      Navigator.of(loginContext).pushReplacement(
-                        MaterialPageRoute(
-                          builder: (_) => const MainBarLayoutScreen(),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              );
-            }
-          },
+          onFinished: () => Navigator.of(context).pushReplacement(
+            MaterialPageRoute(builder: (_) => const MainBarLayoutScreen()),
+          ),
         ),
       ),
     );
@@ -232,66 +212,6 @@ class _MainBarLayoutScreenState extends State<MainBarLayoutScreen> {
                 ),
               ),
             ),
-            IconButton(
-              icon: const Icon(
-                Icons.lock_outline,
-                color: AppTheme.textMuted,
-                size: 20,
-              ),
-              tooltip: 'Bloquear / Salir del Turno',
-              onPressed: () async {
-                final confirmar = await showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    title: const Row(
-                      children: [
-                        Icon(Icons.lock_outline, color: AppTheme.primaryAmber),
-                        SizedBox(width: 8),
-                        Text('Bloquear Terminal'),
-                      ],
-                    ),
-                    content: const Text(
-                      '¿Desea bloquear la pantalla y salir al inicio de turno?',
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.of(ctx).pop(false),
-                        child: const Text('Cancelar'),
-                      ),
-                      ElevatedButton(
-                        onPressed: () => Navigator.of(ctx).pop(true),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primaryAmber,
-                          foregroundColor: AppTheme.background,
-                        ),
-                        child: const Text('Bloquear'),
-                      ),
-                    ],
-                  ),
-                );
-
-                if (confirmar == true && context.mounted) {
-                  try {
-                    await SupabaseConfig.client.auth.signOut();
-                  } catch (_) {}
-                  if (!context.mounted) return;
-                  Navigator.of(context).pushReplacement(
-                    MaterialPageRoute(
-                      builder: (loginContext) => BartenderLoginScreen(
-                        onLoginSuccess: () {
-                          Navigator.of(loginContext).pushReplacement(
-                            MaterialPageRoute(
-                              builder: (_) => const MainBarLayoutScreen(),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  );
-                }
-              },
-            ),
-            const SizedBox(width: 4),
           ],
         ),
         body: Row(

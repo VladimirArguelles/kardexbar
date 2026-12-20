@@ -415,7 +415,8 @@ class _MainBarLayoutScreenState extends State<MainBarLayoutScreen> {
         NavigationDestination(
           icon: Icon(Icons.receipt),
           selectedIcon: Icon(Icons.receipt_long, color: AppTheme.background),
-          label: 'Comandas',
+          label: 'Comanda',
+          tooltip: 'Comandas',
         ),
         NavigationDestination(
           icon: Icon(Icons.inventory_2_outlined),
@@ -440,7 +441,8 @@ class _MainBarLayoutScreenState extends State<MainBarLayoutScreen> {
         NavigationDestination(
           icon: _DashboardMonitorIcon(),
           selectedIcon: _DashboardMonitorIcon(color: AppTheme.background),
-          label: 'Dashboard',
+          label: 'Panel',
+          tooltip: 'Dashboard',
         ),
       ],
     );

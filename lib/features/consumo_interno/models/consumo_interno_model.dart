@@ -24,6 +24,56 @@ class ProductoConsumoInterno {
   }
 }
 
+enum RolPersonalInterno {
+  dueno('DUENO'),
+  trabajador('TRABAJADOR');
+
+  const RolPersonalInterno(this.codigo);
+
+  final String codigo;
+
+  static RolPersonalInterno fromJson(String value) {
+    return switch (value) {
+      'DUENO' => RolPersonalInterno.dueno,
+      'TRABAJADOR' => RolPersonalInterno.trabajador,
+      _ => throw FormatException('Rol de personal interno no válido: $value'),
+    };
+  }
+}
+
+class PersonalInterno {
+  final String id;
+  final String nombre;
+  final RolPersonalInterno rol;
+  final String? detalle;
+
+  const PersonalInterno({
+    required this.id,
+    required this.nombre,
+    required this.rol,
+    required this.detalle,
+  });
+
+  String get etiqueta {
+    final detalleVisible = detalle?.trim();
+    if (rol == RolPersonalInterno.trabajador &&
+        detalleVisible != null &&
+        detalleVisible.isNotEmpty) {
+      return '$nombre ($detalleVisible)';
+    }
+    return nombre;
+  }
+
+  factory PersonalInterno.fromJson(Map<String, dynamic> json) {
+    return PersonalInterno(
+      id: json['id'] as String,
+      nombre: json['nombre'] as String,
+      rol: RolPersonalInterno.fromJson(json['rol'] as String),
+      detalle: json['detalle'] as String?,
+    );
+  }
+}
+
 class CanalOrigenConsumoInterno {
   final String id;
   final String codigo;
@@ -156,18 +206,84 @@ class ResumenConsumoInterno {
   final double totalDueno;
   final double totalTrabajadores;
   final List<ConsumoInternoHistorialItem> historial;
+  final List<ConsumoInternoAcumuladoPersona> acumuladosPorPersona;
 
   const ResumenConsumoInterno({
     required this.totalDueno,
     required this.totalTrabajadores,
     required this.historial,
+    required this.acumuladosPorPersona,
   });
 
   static const vacio = ResumenConsumoInterno(
     totalDueno: 0,
     totalTrabajadores: 0,
     historial: [],
+    acumuladosPorPersona: [],
   );
+}
+
+class ConsumoInternoAcumuladoPersona {
+  final String tipo;
+  final String responsable;
+  final double total;
+
+  const ConsumoInternoAcumuladoPersona({
+    required this.tipo,
+    required this.responsable,
+    required this.total,
+  });
+}
+
+class ConsumoInternoAcumuladorPorPersona {
+  final Map<String, Map<String, double>> _totales = {};
+
+  void agregar({
+    required String tipo,
+    required String? responsable,
+    required double monto,
+  }) {
+    final nombre = responsable?.trim();
+    if ((tipo != 'DUENO' && tipo != 'TRABAJADORES') ||
+        nombre == null ||
+        nombre.isEmpty) {
+      return;
+    }
+    if (!monto.isFinite) {
+      throw FormatException('Monto acumulado no válido: $monto');
+    }
+
+    final porPersona = _totales.putIfAbsent(tipo, () => {});
+    porPersona.update(
+      nombre,
+      (totalActual) => totalActual + monto,
+      ifAbsent: () => monto,
+    );
+  }
+
+  List<ConsumoInternoAcumuladoPersona> construir() {
+    final acumulados = <ConsumoInternoAcumuladoPersona>[];
+    for (final tipo in ['DUENO', 'TRABAJADORES']) {
+      final personas = _totales[tipo];
+      if (personas == null) continue;
+      for (final entry in personas.entries) {
+        acumulados.add(
+          ConsumoInternoAcumuladoPersona(
+            tipo: tipo,
+            responsable: entry.key,
+            total: entry.value,
+          ),
+        );
+      }
+    }
+    acumulados.sort((a, b) {
+      final tipoCompare = a.tipo.compareTo(b.tipo);
+      return tipoCompare != 0
+          ? tipoCompare
+          : a.responsable.toLowerCase().compareTo(b.responsable.toLowerCase());
+    });
+    return acumulados;
+  }
 }
 
 double _parseDouble(Object? value, String field) {

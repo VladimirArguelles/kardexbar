@@ -54,6 +54,21 @@ class ConsumoInternoService {
         .toList();
   }
 
+  Future<List<PersonalInterno>> getPersonalInterno() async {
+    final response = await _client
+        .from('personal_interno')
+        .select('id, nombre, rol, detalle')
+        .eq('activo', true)
+        .order('nombre', ascending: true);
+
+    return (response as List<dynamic>)
+        .map(
+          (row) =>
+              PersonalInterno.fromJson(Map<String, dynamic>.from(row as Map)),
+        )
+        .toList();
+  }
+
   Future<ResumenConsumoInterno> getResumen() async {
     final canalRows = await _client
         .from('canales_origen')
@@ -73,11 +88,12 @@ class ConsumoInternoService {
     final canalIds = canalesPorId.keys.toList();
     var totalDueno = 0.0;
     var totalTrabajadores = 0.0;
+    final acumuladorPorPersona = ConsumoInternoAcumuladorPorPersona();
     var offset = 0;
     while (true) {
       final totalesRows = await _client
           .from('comandas')
-          .select('id, canal_id, total')
+          .select('id, canal_id, total, cliente')
           .inFilter('canal_id', canalIds)
           .order('id', ascending: true)
           .range(offset, offset + _kpiPageSize - 1);
@@ -94,13 +110,24 @@ class ConsumoInternoService {
         }
         if (canal?.codigo == 'T_PELUCHE') {
           totalDueno += monto;
+          acumuladorPorPersona.agregar(
+            tipo: 'DUENO',
+            responsable: comanda['cliente'] as String?,
+            monto: monto,
+          );
         } else if (canal?.codigo == 'T_TRABAJADORES') {
           totalTrabajadores += monto;
+          acumuladorPorPersona.agregar(
+            tipo: 'TRABAJADORES',
+            responsable: comanda['cliente'] as String?,
+            monto: monto,
+          );
         }
       }
       if (rows.length < _kpiPageSize) break;
       offset += _kpiPageSize;
     }
+    final acumuladosPorPersona = acumuladorPorPersona.construir();
 
     final comandaRows = await _client
         .from('comandas')
@@ -122,6 +149,7 @@ class ConsumoInternoService {
         totalDueno: totalDueno,
         totalTrabajadores: totalTrabajadores,
         historial: const [],
+        acumuladosPorPersona: acumuladosPorPersona,
       );
     }
 
@@ -186,6 +214,7 @@ class ConsumoInternoService {
       totalDueno: totalDueno,
       totalTrabajadores: totalTrabajadores,
       historial: historial,
+      acumuladosPorPersona: acumuladosPorPersona,
     );
   }
 

@@ -18,15 +18,18 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
   final _formKey = GlobalKey<FormState>();
   final _service = ConsumoInternoService();
 
-  final _cantidadController = TextEditingController();
-  final _beneficiarioController = TextEditingController();
+  final _cantidadController = TextEditingController(text: '1');
   final _motivoController = TextEditingController();
 
   String _tipoSeleccionado = 'DUENO';
+  String? _responsableSeleccionado;
+  late DateTime _fechaConsumo;
 
   List<ProductoConsumoInterno> _productos = [];
+  List<PersonalInterno> _personalInterno = [];
   ProductoConsumoInterno? _productoSeleccionado;
   List<ConsumoInternoHistorialItem> _historialConsumos = [];
+  List<ConsumoInternoAcumuladoPersona> _acumuladosPorPersona = [];
   double _totalConsumoDueno = 0;
   double _totalConsumoTrabajadores = 0;
   String? _loadError;
@@ -38,20 +41,25 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
     symbol: '\$',
     decimalDigits: 2,
   );
+  final DateFormat _dateFormat = DateFormat('dd/MM/yyyy');
 
   @override
   void initState() {
     super.initState();
-    _beneficiarioController.text = 'Dueño / Administración';
+    _fechaConsumo = _hoy();
     _cantidadController.addListener(_recalcularMonto);
     _cargarDatos();
+  }
+
+  DateTime _hoy() {
+    final ahora = DateTime.now();
+    return DateTime(ahora.year, ahora.month, ahora.day);
   }
 
   @override
   void dispose() {
     _cantidadController.removeListener(_recalcularMonto);
     _cantidadController.dispose();
-    _beneficiarioController.dispose();
     _motivoController.dispose();
     super.dispose();
   }
@@ -63,6 +71,7 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
     });
     try {
       final productos = await _service.getProductosCatalogo();
+      final personalInterno = await _service.getPersonalInterno();
       final resumen = await _service.getResumen();
       ProductoConsumoInterno? productoSeleccionado;
       for (final producto in productos) {
@@ -72,12 +81,26 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
         }
       }
       productoSeleccionado ??= productos.isEmpty ? null : productos.first;
+      final rolSeleccionado = _tipoSeleccionado == 'DUENO'
+          ? RolPersonalInterno.dueno
+          : RolPersonalInterno.trabajador;
+      final responsableSeleccionado =
+          personalInterno.any(
+            (persona) =>
+                persona.id == _responsableSeleccionado &&
+                persona.rol == rolSeleccionado,
+          )
+          ? _responsableSeleccionado
+          : null;
 
       if (mounted) {
         setState(() {
           _productos = productos;
+          _personalInterno = personalInterno;
+          _responsableSeleccionado = responsableSeleccionado;
           _productoSeleccionado = productoSeleccionado;
           _historialConsumos = resumen.historial;
+          _acumuladosPorPersona = resumen.acumuladosPorPersona;
           _totalConsumoDueno = resumen.totalDueno;
           _totalConsumoTrabajadores = resumen.totalTrabajadores;
           _isLoading = false;
@@ -109,8 +132,41 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
     if (mounted) setState(() {});
   }
 
+  List<PersonalInterno> get _personalSeleccionable {
+    final rolSeleccionado = _tipoSeleccionado == 'DUENO'
+        ? RolPersonalInterno.dueno
+        : RolPersonalInterno.trabajador;
+    return _personalInterno
+        .where((persona) => persona.rol == rolSeleccionado)
+        .toList();
+  }
+
+  PersonalInterno? get _responsableActual {
+    for (final persona in _personalSeleccionable) {
+      if (persona.id == _responsableSeleccionado) return persona;
+    }
+    return null;
+  }
+
+  Future<void> _seleccionarFecha() async {
+    final hoy = _hoy();
+    final fecha = await showDatePicker(
+      context: context,
+      initialDate: _fechaConsumo.isAfter(hoy) ? hoy : _fechaConsumo,
+      firstDate: DateTime(1900),
+      lastDate: hoy,
+    );
+    if (fecha != null && mounted) {
+      setState(() {
+        _fechaConsumo = DateTime(fecha.year, fecha.month, fecha.day);
+      });
+    }
+  }
+
   Future<void> _guardarConsumoInterno() async {
-    if (!_formKey.currentState!.validate() || _productoSeleccionado == null) {
+    if (!_formKey.currentState!.validate() ||
+        _productoSeleccionado == null ||
+        _responsableSeleccionado == null) {
       return;
     }
 
@@ -119,15 +175,18 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
       final cantidad = double.parse(
         _cantidadController.text.replaceAll(',', '.'),
       );
-      final beneficiario = _beneficiarioController.text.trim();
+      final responsable = _responsableActual;
+      if (responsable == null) {
+        throw StateError('Selecciona una persona activa para el consumo.');
+      }
       final motivo = _motivoController.text.trim();
 
       await _service.registrarConsumo(
         tipoConsumo: _tipoSeleccionado,
-        responsable: beneficiario,
+        responsable: responsable.nombre,
         productoId: _productoSeleccionado!.id,
         cantidad: cantidad,
-        fecha: DateFormat('yyyy-MM-dd').format(DateTime.now()),
+        fecha: DateFormat('yyyy-MM-dd').format(_fechaConsumo),
         observaciones: motivo.isEmpty ? null : motivo,
       );
 
@@ -140,8 +199,10 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
             backgroundColor: AppTheme.successMint,
           ),
         );
-        _cantidadController.clear();
+        _cantidadController.text = '1';
         _motivoController.clear();
+        _fechaConsumo = _hoy();
+        _responsableSeleccionado = null;
         await _cargarDatos();
       }
     } catch (e) {
@@ -194,6 +255,73 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
           'Beneficiario / Detalle',
         ],
         filasTabla: filas,
+      ),
+    );
+  }
+
+  Widget _buildAcumuladosPorPersona() {
+    Widget listarPersonas(String tipo, String titulo) {
+      final personas = _acumuladosPorPersona
+          .where((acumulado) => acumulado.tipo == tipo)
+          .toList();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            titulo,
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              color: AppTheme.textSecondary,
+            ),
+          ),
+          if (personas.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                'Sin consumos históricos',
+                style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+              ),
+            )
+          else
+            ...personas.map(
+              (persona) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(persona.responsable)),
+                    Text(
+                      _currencyFormat.format(persona.total),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'ACUMULADO HISTÓRICO POR PERSONA',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: AppTheme.textSecondary,
+                letterSpacing: 0.6,
+              ),
+            ),
+            const SizedBox(height: 12),
+            listarPersonas('DUENO', 'DUEÑOS'),
+            const SizedBox(height: 12),
+            listarPersonas('TRABAJADORES', 'TRABAJADORES'),
+          ],
+        ),
       ),
     );
   }
@@ -347,6 +475,8 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                   ],
                 ),
                 const SizedBox(height: 18),
+                _buildAcumuladosPorPersona(),
+                const SizedBox(height: 18),
 
                 // FORMULARIO DE REGISTRO
                 Card(
@@ -386,12 +516,7 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                             onSelectionChanged: (set) {
                               setState(() {
                                 _tipoSeleccionado = set.first;
-                                if (_tipoSeleccionado == 'DUENO') {
-                                  _beneficiarioController.text =
-                                      'Dueño / Administración';
-                                } else {
-                                  _beneficiarioController.clear();
-                                }
+                                _responsableSeleccionado = null;
                               });
                             },
                           ),
@@ -452,72 +577,123 @@ class _ConsumoInternoScreenState extends State<ConsumoInternoScreen> {
                             ),
                           const SizedBox(height: 14),
 
-                          // Cantidad y Beneficiario adaptativo anti-desborde
-                          Row(
-                            children: [
-                              Expanded(
-                                flex: 4,
-                                child: TextFormField(
-                                  controller: _cantidadController,
-                                  keyboardType:
-                                      const TextInputType.numberWithOptions(
-                                        decimal: true,
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              final cantidadField = TextFormField(
+                                controller: _cantidadController,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                decoration: const InputDecoration(
+                                  labelText: 'Cant. *',
+                                  hintText: 'Ej. 1',
+                                  suffixText: 'unid.',
+                                  prefixIcon: Icon(
+                                    Icons.calculate,
+                                    color: AppTheme.secondaryCyan,
+                                    size: 20,
+                                  ),
+                                ),
+                                validator: (val) {
+                                  if (val == null || val.trim().isEmpty) {
+                                    return 'Requerido';
+                                  }
+                                  final n = double.tryParse(
+                                    val.trim().replaceAll(',', '.'),
+                                  );
+                                  if (n == null || !n.isFinite || n <= 0) {
+                                    return '> 0';
+                                  }
+                                  if (n != double.parse(n.toStringAsFixed(2))) {
+                                    return 'Máximo 2 decimales';
+                                  }
+                                  return null;
+                                },
+                              );
+                              final responsableField =
+                                  DropdownButtonFormField<String>(
+                                    key: ValueKey(
+                                      '$_tipoSeleccionado:${_responsableSeleccionado ?? ''}',
+                                    ),
+                                    initialValue: _responsableSeleccionado,
+                                    isExpanded: true,
+                                    decoration: InputDecoration(
+                                      labelText: _tipoSeleccionado == 'DUENO'
+                                          ? 'Dueño *'
+                                          : 'Trabajador *',
+                                      hintText: _personalSeleccionable.isEmpty
+                                          ? 'No hay personal activo'
+                                          : 'Selecciona una persona',
+                                      prefixIcon: const Icon(
+                                        Icons.person,
+                                        color: AppTheme.textMuted,
+                                        size: 20,
                                       ),
-                                  decoration: InputDecoration(
-                                    labelText: 'Cant. *',
-                                    hintText: 'Ej. 1',
-                                    suffixText: 'unid.',
-                                    prefixIcon: const Icon(
-                                      Icons.calculate,
-                                      color: AppTheme.secondaryCyan,
-                                      size: 20,
                                     ),
-                                  ),
-                                  validator: (val) {
-                                    if (val == null || val.trim().isEmpty) {
-                                      return 'Requerido';
-                                    }
-                                    final double? n = double.tryParse(
-                                      val.trim().replaceAll(',', '.'),
-                                    );
-                                    if (n == null || !n.isFinite || n <= 0) {
-                                      return '> 0';
-                                    }
-                                    if (n !=
-                                        double.parse(n.toStringAsFixed(2))) {
-                                      return 'Máximo 2 decimales';
-                                    }
-                                    return null;
-                                  },
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                flex: 6,
-                                child: TextFormField(
-                                  controller: _beneficiarioController,
-                                  decoration: InputDecoration(
-                                    labelText: _tipoSeleccionado == 'DUENO'
-                                        ? 'Dueño / Mesa *'
-                                        : 'Trabajador *',
-                                    hintText: _tipoSeleccionado == 'DUENO'
-                                        ? 'Ej. Administración'
-                                        : 'Ej. Bartender / Seguridad',
-                                    prefixIcon: const Icon(
-                                      Icons.person,
-                                      color: AppTheme.textMuted,
-                                      size: 20,
+                                    items: _personalSeleccionable
+                                        .map(
+                                          (persona) => DropdownMenuItem<String>(
+                                            value: persona.id,
+                                            child: Text(
+                                              persona.etiqueta,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        )
+                                        .toList(),
+                                    onChanged: (value) => setState(
+                                      () => _responsableSeleccionado = value,
                                     ),
+                                    validator: (value) {
+                                      if (value == null || value.isEmpty) {
+                                        return 'Ingrese beneficiario';
+                                      }
+                                      return null;
+                                    },
+                                  );
+                              final fechaField = InkWell(
+                                onTap: _seleccionarFecha,
+                                child: InputDecorator(
+                                  decoration: const InputDecoration(
+                                    labelText: 'Fecha *',
+                                    prefixIcon: Icon(Icons.calendar_today),
                                   ),
-                                  validator: (val) {
-                                    if (val == null || val.trim().isEmpty) {
-                                      return 'Ingrese beneficiario';
-                                    }
-                                    return null;
-                                  },
+                                  child: Text(
+                                    _dateFormat.format(_fechaConsumo),
+                                  ),
                                 ),
-                              ),
-                            ],
+                              );
+
+                              if (constraints.maxWidth < 650) {
+                                return Column(
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(flex: 4, child: cantidadField),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          flex: 6,
+                                          child: responsableField,
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 14),
+                                    fechaField,
+                                  ],
+                                );
+                              }
+
+                              return Row(
+                                children: [
+                                  Expanded(flex: 3, child: cantidadField),
+                                  const SizedBox(width: 10),
+                                  Expanded(flex: 5, child: responsableField),
+                                  const SizedBox(width: 10),
+                                  Expanded(flex: 3, child: fechaField),
+                                ],
+                              );
+                            },
                           ),
                           const SizedBox(height: 14),
 

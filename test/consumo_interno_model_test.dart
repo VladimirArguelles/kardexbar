@@ -2,6 +2,48 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kardexbar/features/consumo_interno/models/consumo_interno_model.dart';
 
 void main() {
+  test('parsea personal interno y presenta el detalle del trabajador', () {
+    final trabajador = PersonalInterno.fromJson({
+      'id': 'persona-1',
+      'nombre': 'Ana Pérez',
+      'rol': 'TRABAJADOR',
+      'detalle': 'Barra',
+    });
+    final dueno = PersonalInterno.fromJson({
+      'id': 'persona-2',
+      'nombre': 'Luis Gómez',
+      'rol': 'DUENO',
+      'detalle': 'Administración',
+    });
+
+    expect(trabajador.rol, RolPersonalInterno.trabajador);
+    expect(trabajador.etiqueta, 'Ana Pérez (Barra)');
+    expect(dueno.rol, RolPersonalInterno.dueno);
+    expect(dueno.etiqueta, 'Luis Gómez');
+  });
+
+  test('acumula todas las comandas por nombre y separa los roles', () {
+    final acumulador = ConsumoInternoAcumuladorPorPersona()
+      ..agregar(tipo: 'DUENO', responsable: ' Luis Gómez ', monto: 10)
+      ..agregar(tipo: 'DUENO', responsable: 'Luis Gómez', monto: 4.5)
+      ..agregar(tipo: 'TRABAJADORES', responsable: 'Luis Gómez', monto: 3)
+      ..agregar(tipo: 'TRABAJADORES', responsable: 'Ana Pérez', monto: 8)
+      ..agregar(tipo: 'DUENO', responsable: ' ', monto: 100);
+
+    final acumulados = acumulador.construir();
+
+    expect(
+      acumulados
+          .map((item) => (item.tipo, item.responsable, item.total))
+          .toList(),
+      [
+        ('DUENO', 'Luis Gómez', 14.5),
+        ('TRABAJADORES', 'Ana Pérez', 8.0),
+        ('TRABAJADORES', 'Luis Gómez', 3.0),
+      ],
+    );
+  });
+
   test('parsea productos del catálogo público con su precio', () {
     final producto = ProductoConsumoInterno.fromJson({
       'id': 'prod-1',
